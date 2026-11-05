@@ -168,13 +168,29 @@ TextPreparedPrompt PrepareQwenPrompt(
           max_context, request.cache_prompt ? &image_cache : nullptr));
   const auto cache_prefix = prompt->stable_prefix_tokens;
   const auto shared_prefix = prompt->shared_prefix_tokens;
-  if (prompt->images.empty())
-    return {std::move(prompt->tokens), {}, cache_prefix, shared_prefix};
+  // While a projection vector is loaded, its per-request state leads every
+  // cache identity, including each image-prefix boundary: a prefix prefilled
+  // under one state must not be restored for a request running under the
+  // other, so cross-state requests re-prefill (the flag only reaches device
+  // control state, never the restored continuation).
+  std::vector<std::uint8_t> projection_identity;
+  if (projection_loaded)
+    projection_identity.assign(1, request.projection.value_or(false) ? 1 : 0);
+  if (prompt->images.empty()) {
+    if (!projection_loaded)
+      return {std::move(prompt->tokens), {}, cache_prefix, shared_prefix};
+    return {std::move(prompt->tokens),
+            std::make_shared<QwenImageContext>(nullptr,
+                                               std::move(projection_identity)),
+            cache_prefix, shared_prefix};
+  }
   if (!encoder)
     throw std::invalid_argument(
         "image input requires a matching --mmproj BF16 sidecar");
   auto tokens = prompt->tokens;
-  return {std::move(tokens), std::make_shared<QwenImageContext>(prompt),
+  return {std::move(tokens),
+          std::make_shared<QwenImageContext>(prompt,
+                                             std::move(projection_identity)),
           cache_prefix, shared_prefix};
 }
 
