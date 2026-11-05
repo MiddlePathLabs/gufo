@@ -1500,7 +1500,7 @@ struct TextGenerationScheduler::Impl {
             request->publication_wait_exhausted
                 ? request->publication.checkpoint_id
                 : 0,
-            request->cache_capture, request->lora);
+            request->cache_capture, request->lora, request->projection);
         // What the session did not claim returns to the budget.
         request->state_ticket.reset();
         // Each admission may restore or capture a checkpoint of its own.
@@ -3088,6 +3088,7 @@ TextGenerationScheduler::Request TextGenerationScheduler::Submit(
     request->align_frontier = metadata.chat_template;
   request->stop_at_eos = metadata.stop_at_eos;
   request->requested_max_tokens = max_tokens;
+  request->projection = metadata.projection;
   request->token_limit =
       max_tokens > 0 ? std::min(max_tokens, available) : available;
   // Shared session state (#715): a request ends where the shared state ends,

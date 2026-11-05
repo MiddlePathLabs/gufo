@@ -2395,7 +2395,7 @@ std::unique_ptr<ComponentTextCache::Lease> ComponentTextCache::Acquire(
     std::size_t stable, bool stop_at_eos, bool persist,
     std::size_t state_tokens, mem::StateReservation* reservation,
     const RestoreRunner& run_copies, std::uint64_t waited_checkpoint,
-    std::shared_ptr<void>* pinned_slot, bool capture, RequestLora lora) {
+    std::shared_ptr<void>* pinned_slot, bool capture, RequestLora lora, bool projection) {
   if (cancelled && cancelled())
     return {};
   auto* const pin = pinned_slot && *pinned_slot
@@ -2615,6 +2615,7 @@ std::unique_ptr<ComponentTextCache::Lease> ComponentTextCache::Acquire(
       }
     request.state->SetCancellationCheck(cancelled);
     request.state->SetStopAtEos(stop_at_eos);
+    request.state->SetProjectionEnabled(projection);
     impl_->runner->SetPromptContext(*request.state, context);
     lora.Install(*impl_->runner, *request.state);
     const auto started = Clock::now();

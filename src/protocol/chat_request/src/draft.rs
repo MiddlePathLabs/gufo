@@ -215,6 +215,7 @@ pub struct Draft {
     pub cache_persist: Option<bool>,
     pub cache_capture: Option<bool>,
     pub return_progress: Option<bool>,
+    pub projection: Option<bool>,
     pub add_vision_id: Option<bool>,
     pub reasoning: Reasoning,
     pub tools: Tools,
@@ -233,6 +234,7 @@ impl Draft {
             cache_persist: None,
             cache_capture: None,
             return_progress: None,
+            projection: None,
             add_vision_id: None,
             reasoning,
             tools,
@@ -293,6 +295,7 @@ impl Draft {
             (Op::CachePersist, self.cache_persist),
             (Op::CacheCapture, self.cache_capture),
             (Op::ReturnProgress, self.return_progress),
+            (Op::Projection, self.projection),
             (Op::AddVisionId, self.add_vision_id),
         ];
         for (op, value) in flags {

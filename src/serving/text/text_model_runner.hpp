@@ -238,7 +238,8 @@ public:
       bool stop_at_eos = true, bool persist = true,
       StateTicket* state = nullptr, const RestoreCopyRunner& run_copies = {},
       std::uint64_t waited_checkpoint = 0, bool capture = true,
-      RequestLora lora = {});
+      RequestLora lora = {},
+      bool projection = false);
 
   /// Whether sessions share their demand-mapped state (#715): more sessions
   /// are configured at full context than fit at once. Each request then

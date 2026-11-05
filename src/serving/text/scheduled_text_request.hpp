@@ -112,6 +112,7 @@ struct ScheduledRequest {
   std::optional<bool> align_frontier;
   bool stop_at_eos{true};
   std::size_t requested_max_tokens{0};
+  bool projection{false};
   std::size_t token_limit{1};
   std::size_t prompt_state_bytes{0};
   std::shared_ptr<PromptBudget> prompt_budget;

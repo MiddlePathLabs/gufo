@@ -2019,7 +2019,7 @@ TextRunnerPool::Request TextRunnerPool::Acquire(
     std::shared_ptr<const TextPromptContext> context, bool reuse_prompt,
     std::size_t cache_prefix_tokens, bool stop_at_eos, bool persist,
     StateTicket* state, const RestoreCopyRunner& run_copies,
-    std::uint64_t waited_checkpoint, bool capture, RequestLora lora) {
+    std::uint64_t waited_checkpoint, bool capture, RequestLora lora, bool projection) {
   sampling_config.Validate();
   if (prompt.empty()) {
     throw std::invalid_argument("text runner prompt must not be empty");
@@ -2041,7 +2041,7 @@ TextRunnerPool::Request TextRunnerPool::Acquire(
         prompt, is_cancelled, context, reuse_prompt, cache_prefix_tokens,
         stop_at_eos, persist, state ? state->tokens : 0,
         state ? &state->reservation : nullptr, run_copies, waited_checkpoint,
-        state ? &state->pinned_slot : nullptr, capture, lora);
+        state ? &state->pinned_slot : nullptr, capture, lora, projection);
     if (!lease)
       return {};
     Request request(std::make_unique<Request::Impl>(
