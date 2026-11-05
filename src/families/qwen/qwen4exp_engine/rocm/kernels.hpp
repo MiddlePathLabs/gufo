@@ -157,16 +157,23 @@ void HcMixEpilogueVec4F16(const __half* xn, const float* gate,
                           std::uint32_t n_tokens, std::uint32_t hidden,
                           hipStream_t stream);
 
+  const std::uint32_t* enable{nullptr};
+  const std::uint32_t* enable_rows{nullptr};
+  float scale{0.0F};
+};
+
 /// res[t][s][i] += block_out[t][i] * 2*sigmoid(inject[t][s] / streams), and
 /// when `gamma` is non-null also the next mixer's grouped RMSNorm of the
 /// updated residual into `xn`.
 /// `inject` is [t][s][inject_parts] partial sums (1 part for a plain GEMM).
 /// Concatenated decode requests retain scalar reduction with `decode=true`.
+/// A non-null `proj.dir` with a nonzero enable projects each updated stream
+/// (`h <- h - scale * (h . dir) * dir`) after the write, before the norm.
 void HcCombine(float* res, const float* block_out, const float* inject,
                std::uint32_t inject_parts, const float* gamma, float* xn,
                std::uint32_t n_tokens, std::uint32_t hidden,
                std::uint32_t streams, float eps, hipStream_t stream,
-               bool decode = false);
+               bool decode = false, const ProjectionArgs& proj = {});
 /// The one-block-per-stream HcCombine that also writes xn's Q8_1 rows (as
 /// qwen4exp_mmq_quantize_q8_1 would) to `xn_q8` for a small-batch mixer down
 /// projection. False, with nothing launched, without `gamma` or unless
@@ -174,7 +181,8 @@ void HcCombine(float* res, const float* block_out, const float* inject,
 bool HcCombineQ8_1(float* res, const float* block_out, const float* inject,
                    std::uint32_t inject_parts, const float* gamma, float* xn,
                    void* xn_q8, std::uint32_t n_tokens, std::uint32_t hidden,
-                   std::uint32_t streams, float eps, hipStream_t stream);
+                   std::uint32_t streams, float eps, hipStream_t stream,
+                   const ProjectionArgs& proj = {});
 /// HcMixQ8Fused, the fused decode mixer (HcFusedMix), is a Qwen4expOps entry.
 /// HcCombine writing the normalized output as F16, the width the next
 /// mixer's projection and epilogue consume on the F16 mixer input route.
@@ -193,7 +201,8 @@ bool HcCombineF16(float* res, const float* block_out, const float* inject,
                   std::uint32_t streams, float eps, hipStream_t stream,
                   float* defer_w = nullptr, float* inject_out = nullptr,
                   const float* inject_w = nullptr,
-                  const std::uint16_t* res16 = nullptr);
+                  const std::uint16_t* res16 = nullptr,
+                  const ProjectionArgs& proj = {});
 /// res16 (BF16 bits of `count` residual values, count % 4 == 0) as F32.
 void ExpandRes16(const std::uint16_t* src, float* dst, std::size_t count,
                  hipStream_t stream);
@@ -223,7 +232,8 @@ bool HcCombineMoeF16(
     std::uint32_t hidden, std::uint32_t streams, float eps, hipStream_t stream,
     const float* prior_out = nullptr, const float* prior_w = nullptr,
     float* inject_out = nullptr, const float* inject_w = nullptr,
-    std::uint16_t* res16 = nullptr, bool res16_in = false);
+    std::uint16_t* res16 = nullptr, bool res16_in = false,
+    const ProjectionArgs& proj = {});
 
 /// x[i] = silu(x[i] * scale), in place over `count` floats.
 void SiluScale(float* x, float scale, std::size_t count, hipStream_t stream);

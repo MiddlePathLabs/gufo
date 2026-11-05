@@ -519,8 +519,36 @@ bool Executor::FusedMixer(const DeviceMixer& m, std::uint32_t n_tokens) const {
          m.up.cols == c.hc_low_rank;
 }
 
+ProjectionArgs Executor::ProjectionFor(std::uint32_t il,
+                                       const Session& session) const {
+  if (projection_dirs_ == nullptr || il < projection_first_ ||
+      il > projection_last_ || projection_scales_[il] == 0.0F) {
+    return {};
+  }
+  ProjectionArgs p;
+  p.dir =
+      projection_dirs_ + static_cast<std::size_t>(il) * config().hidden_size;
+  p.enable = &session.control_->projection;
+  p.scale = projection_scales_[il];
+  return p;
+}
+
+ProjectionArgs Executor::ProjectionRowsFor(std::uint32_t il) const {
+  if (projection_dirs_ == nullptr || il < projection_first_ ||
+      il > projection_last_ || projection_scales_[il] == 0.0F) {
+    return {};
+  }
+  ProjectionArgs p;
+  p.dir =
+      projection_dirs_ + static_cast<std::size_t>(il) * config().hidden_size;
+  p.enable_rows = projection_rows_;
+  p.scale = projection_scales_[il];
+  return p;
+}
+
 void Executor::Combine(float* res, const float* gamma, std::uint32_t n_tokens,
-                       const float* inject_w, const DeviceMixer* next) const {
+                       const float* inject_w, const DeviceMixer* next,
+                       const ProjectionArgs& proj) const {
   const Config& c = config();
   inject_fused_ = nullptr;
   const bool moe_vec = std::exchange(moe_vec_pending_, false);
@@ -556,7 +584,7 @@ void Executor::Combine(float* res, const float* gamma, std::uint32_t n_tokens,
             gamma, s_.xn_half, s_.xn_q8t, n_tokens, c.hidden_size, c.hc_count,
             c.rms_eps, stream_, deferred ? s_.block_out : nullptr,
             deferred ? s_.hc_defer_w : nullptr, s_.inject, fused_w, res16,
-            res16_live_)) {
+            res16_live_, proj)) {
       inject_fused_ = fused_w;
       if (res16 != nullptr)
         res16_live_ = true;
@@ -591,7 +619,7 @@ void Executor::Combine(float* res, const float* gamma, std::uint32_t n_tokens,
         res, s_.block_out, s_.inject, inject_parts_, gamma, s_.xn_half,
         s_.xn_q8t, n_tokens, c.hidden_size, c.hc_count, c.rms_eps, stream_,
         defer_now ? s_.hc_defer_w : nullptr, s_.inject,
-        defer_now ? fused_inject : nullptr, read16 ? s_.res16 : nullptr);
+        defer_now ? fused_inject : nullptr, read16 ? s_.res16 : nullptr, proj);
     if (res_deferred_)
       inject_fused_ = fused_inject;
     return;
@@ -601,19 +629,19 @@ void Executor::Combine(float* res, const float* gamma, std::uint32_t n_tokens,
   if (fuse_next) {
     pending_combine_ = {next,      res,           gamma, s_.block_out,
                         s_.inject, inject_parts_, s_.xn, s_.xn_q8_1,
-                        n_tokens,  moe_vec};
+                        n_tokens,  moe_vec,       proj};
     xn_q8_ready_ = {s_.xn, s_.xn_q8_1, n_tokens, c.HcDim()};
     return;
   }
   if (!MatrixRows(n_tokens) && UnpaddedQ8(c.HcDim()) &&
       HcCombineQ8_1(res, s_.block_out, s_.inject, inject_parts_, gamma, s_.xn,
                     s_.xn_q8_1, n_tokens, c.hidden_size, c.hc_count, c.rms_eps,
-                    stream_)) {
+                    stream_, proj)) {
     xn_q8_ready_ = {s_.xn, s_.xn_q8_1, n_tokens, c.HcDim()};
     return;
   }
   HcCombine(res, s_.block_out, s_.inject, inject_parts_, gamma, s_.xn, n_tokens,
-            c.hidden_size, c.hc_count, c.rms_eps, stream_);
+            c.hidden_size, c.hc_count, c.rms_eps, stream_, false, proj);
 }
 
 bool Executor::HcMix(const DeviceMixer& m, const float* res, bool normed,
@@ -671,6 +699,7 @@ bool Executor::HcMix(const DeviceMixer& m, const float* res, bool normed,
         mix.moe_k = c.num_experts_used;
         mix.moe_block_out = s_.block_out;
       }
+      mix.proj = p.proj;
       if (!options_.ops->hc_mix_q8_fused(hc_fused_state_, mix, n_tokens,
                                          stream_)) {
         AssignError(error_msg, "fused HC mixer failed");
@@ -688,7 +717,8 @@ bool Executor::HcMix(const DeviceMixer& m, const float* res, bool normed,
     if (p.moe)
       PendingMoeEpilogue(p.n);
     HcCombineQ8_1(p.res, p.block_out, p.inject, p.inject_parts, p.gamma, p.xn,
-                  p.xn_q8, p.n, c.hidden_size, c.hc_count, c.rms_eps, stream_);
+                  p.xn_q8, p.n, c.hidden_size, c.hc_count, c.rms_eps, stream_,
+                  p.proj);
   }
   // Without `normed` this mixer's grouped norm of res is computed here (F32);
   // otherwise the previous combine produced it, as F16 plus tiled Q8 on the

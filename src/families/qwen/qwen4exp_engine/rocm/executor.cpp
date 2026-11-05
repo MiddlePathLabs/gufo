@@ -882,6 +882,40 @@ std::unique_ptr<Executor> Executor::Create(const DeviceModel& model,
   e->wide_mixer_ = c.hc_count == 4 && c.hidden_size % 32 == 0 &&
                    !model.layers().empty() &&
                    model.layers()[0].hc_ffn.down.type == GgmlType::kQ8_0;
+  // The optional residual projection: one [layers][hidden] direction table
+  // plus the mapped per-row enables for multi-session batch combines. The
+  // buffers' addresses stay fixed for captured graphs; only the enables
+  // change, per forward.
+  if (options.projection != nullptr && !options.projection->Empty()) {
+    const ProjectionVector& v = *options.projection;
+    void* dirs = nullptr;
+    const std::size_t bytes = v.directions.size() * sizeof(float);
+    if (!Check(hipMalloc(&dirs, bytes), "projection directions", error_msg)) {
+      return nullptr;
+    }
+    e->allocations_.push_back(dirs);
+    if (!Check(hipMemcpyAsync(dirs, v.directions.data(), bytes,
+                              hipMemcpyHostToDevice, e->stream_),
+               "projection upload", error_msg)) {
+      return nullptr;
+    }
+    e->projection_dirs_ = static_cast<float*>(dirs);
+    e->projection_scales_ = v.scales;
+    e->projection_first_ = v.first_layer;
+    e->projection_last_ = v.last_layer;
+    void* rows = nullptr;
+    if (!Check(e->host_allocations_.Allocate(
+                   &rows, e->options_.max_batch * sizeof(std::uint32_t),
+                   hipHostMallocMapped | hipHostMallocCoherent),
+               "pinned projection rows", error_msg) ||
+        !Check(hipHostGetDevicePointer(
+                   reinterpret_cast<void**>(&e->projection_rows_), rows, 0),
+               "mapped projection rows", error_msg)) {
+      return nullptr;
+    }
+    e->projection_rows_host_ = static_cast<std::uint32_t*>(rows);
+    std::fill_n(e->projection_rows_host_, e->options_.max_batch, 0u);
+  }
   if (model.has_mtp() || e->dflash2()) {
     s.mtp_argmax = Alloc<ArgmaxCandidate>(a, kArgmaxParts, error_msg);
     // The draft token and its confidence (float bits), one host transfer.

@@ -294,6 +294,8 @@ bool Executor::Forward(Session& session, std::span<const std::int32_t> tokens,
   gdn_chain_ = chain ? &session.control_->gdn_chain : nullptr;
   gdn_table_ = session.rollback_table_;
   gdn_layers_ = session.linear_.data();
+  control_host_->projection =
+      projection_dirs_ != nullptr && session.projection_enabled_ ? 1u : 0u;
   // Sparse selection only changes the result once a query can see more
   // than the token budget; every layer of this model shares one ratio.
   const bool sparse = c.compress_ratio > 0 && start_pos + n > c.indexer_top_k;
@@ -758,7 +760,8 @@ bool Executor::ForwardBody(Session& session, std::uint32_t n,
       // The next layer's mixer follows in this pass (without a PLE step:
       // next_norm is null before a PLE layer).
       Combine(s_.res, next_norm, rows, next_inject,
-              il + 1 < end_layer ? &layers[il + 1].hc_attn : nullptr);
+              il + 1 < end_layer ? &layers[il + 1].hc_attn : nullptr,
+              ProjectionFor(il, session));
       return true;
     };
     if (skipped != 0) {
@@ -2222,6 +2225,7 @@ bool Executor::MtpForward(Session& session,
   control_host_->hidden_row = hidden_row;
   control_host_->gdn_keep = 0;
   control_host_->mtp_blocks = session.mtp_.blocks;
+  control_host_->projection = 0;  // the draft block is never steered
   const auto& c = config();
   const bool sparse = pos + n > c.indexer_top_k;
   const auto complete = (pos + n) / c.compress_ratio;

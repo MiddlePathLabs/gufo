@@ -384,6 +384,11 @@ __launch_bounds__(kThreads) __global__
     const std::uint32_t streams = a.streams;
     const std::uint32_t t = u / kFusedStreams;
     const std::uint32_t s = u % kFusedStreams;
+    const bool steer =
+        a.proj.dir != nullptr &&
+        (a.proj.enable_rows != nullptr
+             ? a.proj.enable_rows[t] != 0
+             : (a.proj.enable != nullptr && *a.proj.enable != 0));
     const float* parts =
         a.inject + (static_cast<std::size_t>(t) * streams + s) * a.inject_parts;
     const std::size_t base =
@@ -408,13 +413,47 @@ __launch_bounds__(kThreads) __global__
     const float w =
         2.0f * SigmoidF(inject_sum.Sum() / static_cast<float>(streams));
     float ss = 0.0f;
+    if (steer) {
+      // write -> project -> norm, as HcCombineKernel's steered path.
+      float dv[kHeld];
 #pragma unroll
-    for (std::uint32_t c = 0; c < kHeld; ++c) {
-      const std::uint32_t i = threadIdx.x + c * blockDim.x;
-      if (i < hidden) {
+      for (std::uint32_t c = 0; c < kHeld; ++c) {
+        const std::uint32_t i = threadIdx.x + c * blockDim.x;
+        const std::uint32_t k = i < hidden ? i : hidden - 1;
+        dv[c] = a.proj.dir[k];
+      }
+#pragma unroll
+      for (std::uint32_t c = 0; c < kHeld; ++c) {
         r[c] = r[c] + b[c] * w;
-        dst[i] = r[c];
-        ss = Materialize(ss + r[c] * r[c]);
+      }
+      float dot = 0.0f;
+#pragma unroll
+      for (std::uint32_t c = 0; c < kHeld; ++c) {
+        const std::uint32_t i = threadIdx.x + c * blockDim.x;
+        if (i < hidden) {
+          dot = Materialize(dot + r[c] * dv[c]);
+        }
+      }
+      dot = BlockSum(dot, shared);
+      const float k = dot * a.proj.scale;
+#pragma unroll
+      for (std::uint32_t c = 0; c < kHeld; ++c) {
+        const std::uint32_t i = threadIdx.x + c * blockDim.x;
+        if (i < hidden) {
+          r[c] = __fmaf_rn(-k, dv[c], r[c]);
+          dst[i] = r[c];
+          ss = Materialize(ss + r[c] * r[c]);
+        }
+      }
+    } else {
+#pragma unroll
+      for (std::uint32_t c = 0; c < kHeld; ++c) {
+        const std::uint32_t i = threadIdx.x + c * blockDim.x;
+        if (i < hidden) {
+          r[c] = r[c] + b[c] * w;
+          dst[i] = r[c];
+          ss = Materialize(ss + r[c] * r[c]);
+        }
       }
     }
     ss = BlockSum(ss, shared);
