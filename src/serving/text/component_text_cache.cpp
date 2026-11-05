@@ -2559,7 +2559,7 @@ std::unique_ptr<ComponentTextCache::Lease> ComponentTextCache::Acquire(
     std::shared_ptr<const TextPromptContext> context, bool reuse,
     std::size_t stable, bool stop_at_eos, bool persist,
     std::size_t state_tokens, mem::StateReservation* reservation,
-    const RestoreRunner& run_copies, std::uint64_t waited_checkpoint) {
+    const RestoreRunner& run_copies, std::uint64_t waited_checkpoint, bool projection) {
   if (cancelled && cancelled())
     return {};
   // Restore copies go beside decoders only on streams decode cannot hold
@@ -2746,6 +2746,7 @@ std::unique_ptr<ComponentTextCache::Lease> ComponentTextCache::Acquire(
       }
     request.state->SetCancellationCheck(cancelled);
     request.state->SetStopAtEos(stop_at_eos);
+    request.state->SetProjectionEnabled(projection);
     impl_->runner->SetPromptContext(*request.state, context);
     const auto started = Clock::now();
     // Cold Acquire has already reset the slot. Only an attempted restore (or
