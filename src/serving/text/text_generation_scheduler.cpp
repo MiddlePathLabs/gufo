@@ -130,6 +130,7 @@ struct ScheduledRequest {
   std::optional<bool> align_frontier;
   bool stop_at_eos{true};
   std::size_t requested_max_tokens{0};
+  bool projection{false};
   std::size_t token_limit{1};
   std::size_t prompt_state_bytes{0};
   std::shared_ptr<PromptBudget> prompt_budget;
@@ -1669,7 +1670,7 @@ struct TextGenerationScheduler::Impl {
             // estimate leaves the decision to the cache's own cost bound.
             request->publication_wait_exhausted
                 ? request->publication.checkpoint_id
-                : 0);
+                : 0, request->projection);
         // What the session did not claim returns to the budget.
         request->state_ticket.reset();
         // Each admission may restore or capture a checkpoint of its own.
@@ -3157,6 +3158,7 @@ TextGenerationScheduler::Request TextGenerationScheduler::Submit(
     request->align_frontier = metadata.chat_template;
   request->stop_at_eos = metadata.stop_at_eos;
   request->requested_max_tokens = max_tokens;
+  request->projection = metadata.projection;
   request->token_limit =
       max_tokens > 0 ? std::min(max_tokens, available) : available;
   // Shared session state (#715): a request ends where the shared state ends,
