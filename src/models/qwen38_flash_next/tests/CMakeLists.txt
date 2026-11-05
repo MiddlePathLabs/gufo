@@ -38,6 +38,9 @@ add_qwen38_flash_next_test(memory_need_error gufo_qwen38_flash_next "cpu")
 add_qwen38_flash_next_test(mtp_sampling
   "gufo_qwen38_flash_next;gufo_qwen_qwen4exp_engine_host" "cpu")
 
+add_qwen38_flash_next_test(projection_loader gufo_qwen_qwen4exp_model
+  "cpu;correctness")
+
 if (ENGINE_ENABLE_HIP)
   add_library(qwen38_flash_next_test_hip INTERFACE)
   target_link_libraries(qwen38_flash_next_test_hip INTERFACE
@@ -145,4 +148,8 @@ if (ENGINE_ENABLE_HIP)
       qwen38_flash_next_stage_seam_test
       qwen38_flash_next_planned_decode_test qwen38_flash_next_tp_refusal_test)
 
+  add_executable(qwen38_flash_next_projection_gate EXCLUDE_FROM_ALL
+    projection_gate_test.cpp)
+  target_link_libraries(qwen38_flash_next_projection_gate PRIVATE
+    gufo_qwen_qwen4exp_reference qwen38_flash_next_test_hip)
 endif()
