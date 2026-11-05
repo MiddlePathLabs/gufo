@@ -37,6 +37,13 @@ void FlashCases() {
   Golden("artifact", Qwen4expCompatibilityIdentity(
                          gufo::models::qwen38_flash_next::Traits(), draft,
                          artifact, true, 4096, 4, 1, "absolute-v1"));
+  Golden("adapters",
+         Qwen4expCompatibilityIdentity(
+             gufo::models::qwen38_flash_next::Traits(), artifact, draft, false,
+             4096, 4, 1, "absolute-v1", ext::kGgufIdentityScheme,
+             ext::kGgufIdentityScheme, /*dflash2_fingerprint=*/{},
+             ext::kGgufIdentityScheme,
+             "projection-v1;layers=4-44;sha256=" + std::string(64, 'c')));
 }
 
 void Validation() {
