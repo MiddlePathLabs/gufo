@@ -114,6 +114,8 @@ private:
   // own runtime, which cannot share the device with HIP in one process: the
   // server then makes no HIP call at all.
   bool provider_uses_hip_ = true;
+  /// `--projection-default-on`: requests project unless they opt out.
+  bool projection_default_on_ = false;
   std::optional<LoadingResponder> loading_;
 #if defined(GUFO_HAS_TP2)
   std::optional<platform::ShutdownSignalGuard> tp_signals_;
@@ -279,6 +281,14 @@ bool TextLaunch::Load(const ext::ParsedOptions& provider_options,
     *text = "--projection-layers requires --projection-vector";
     return false;
   }
+  const bool* projection_default_on =
+      ext::FindOption<bool>(provider_options, "--projection-default-on");
+  projection_default_on_ =
+      projection_default_on != nullptr && *projection_default_on;
+  if (projection_default_on_ && projection_vector_path.empty()) {
+    *text = "--projection-default-on requires --projection-vector";
+    return false;
+  }
   if (config_.tp_world_size == 2 && !projection_vector_path.empty()) {
     *text = "TP=2 does not serve a projection vector yet";
     return false;
@@ -361,6 +371,8 @@ void TextLaunch::SetDefaults(const GufoTextReasoning& reasoning) {
       config_.max_tokens < 0 ? 0 : static_cast<std::size_t>(config_.max_tokens),
       config_.sampling, config_.sampling_supplied);
   backend().set_reasoning_defaults(request.reasoning);
+  if (projection_default_on_)
+    backend().set_projection_default(true);
   const auto sampling =
       backend().sampling_defaults().Resolve(request.reasoning.enabled);
   const auto output = backend().initial_output_state(request);
