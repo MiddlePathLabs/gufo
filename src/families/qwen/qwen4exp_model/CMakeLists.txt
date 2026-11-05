@@ -6,6 +6,7 @@ add_library(gufo_qwen_qwen4exp_model STATIC
   model_traits.cpp
   script_extension.cpp
   ngram.cpp
+  projection.cpp
   rope_scaling.cpp
   weights.cpp)
 target_include_directories(gufo_qwen_qwen4exp_model PUBLIC ${PROJECT_SOURCE_DIR})
