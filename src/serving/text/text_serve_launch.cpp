@@ -221,6 +221,14 @@ std::optional<ServeResult> LaunchTextServer(ServeLaunchContext& context,
     std::cerr << "Error: --projection-layers requires --projection-vector\n";
     return ServeResult{.exit_code = 2};
   }
+  const bool* projection_default_on_option =
+      ext::FindOption<bool>(*provider_options, "--projection-default-on");
+  const bool projection_default_on =
+      projection_default_on_option != nullptr && *projection_default_on_option;
+  if (projection_default_on && projection_vector_path.empty()) {
+    std::cerr << "Error: --projection-default-on requires --projection-vector\n";
+    return ServeResult{.exit_code = 2};
+  }
   std::string err;
   ModelLoadLog load_log("text", config.model);
   TextSpeculativeConfig loaded_speculative = speculative_config;
@@ -299,6 +307,8 @@ std::optional<ServeResult> LaunchTextServer(ServeLaunchContext& context,
       config.max_tokens < 0 ? 0 : static_cast<std::size_t>(config.max_tokens),
       config.sampling, config.sampling_supplied);
   backend->set_reasoning_defaults(*reasoning_defaults);
+  if (projection_default_on)
+    backend->set_projection_default(true);
   const auto effective_sampling =
       backend->sampling_defaults().Resolve(reasoning_defaults->enabled);
   ChatRequest default_request;
