@@ -1005,6 +1005,9 @@ std::shared_ptr<ext::TextModelRunner> CreateRunner(
           .dflash_model_path =
               use_dflash ? options.speculative.draft_model_path : std::string{},
           .vision_model_path = options.vision_model_path,
+          .projection_vector_path = options.projection_vector_path,
+          .projection_layer_lo = options.projection_layer_lo,
+          .projection_layer_hi = options.projection_layer_hi,
           .decode_concurrency =
               DecodeConcurrencyForSessions(options.session_count),
           .rope_scaling = rope_scaling,
