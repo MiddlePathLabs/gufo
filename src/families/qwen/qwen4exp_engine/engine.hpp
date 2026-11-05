@@ -24,6 +24,7 @@
 #include "src/families/qwen/qwen4exp_model/config.hpp"
 #include "src/families/qwen/qwen4exp_model/model_traits.hpp"
 #include "src/families/qwen/qwen4exp_model/ngram.hpp"
+#include "src/families/qwen/qwen4exp_model/projection.hpp"
 #include "src/families/qwen/qwen4exp_model/rope_scaling.hpp"
 #include "src/families/qwen/qwen4exp_model/weights.hpp"
 #include "src/families/qwen/text/tokenizer.hpp"
@@ -73,6 +74,14 @@ struct ModelOptions {
   /// Maximum proposals per cycle; acceptance history selects the length.
   std::uint32_t max_draft_tokens = kMaxMtpDraftTokens;
   std::string vision_model_path;
+  /// Optional runtime projection vector (llama.cpp control-vector GGUF,
+  /// `direction.N` tensors). Empty leaves the feature off entirely and the
+  /// engine on today's code path.
+  std::string projection_vector_path;
+  /// Inclusive steered layer range at the FFN/MoE combine boundary. Zero
+  /// `hi` selects every layer the file carries (1..L-1).
+  std::uint32_t projection_layer_lo = 1;
+  std::uint32_t projection_layer_hi = 0;
   /// Fixed serving capacity used by the calibrated MTP cost model. Keeping
   /// it independent of scheduler timing preserves seeded request replay.
   std::uint32_t decode_concurrency = 1;
@@ -162,6 +171,12 @@ public:
   }
   [[nodiscard]] bool HasMtp() const noexcept;
   [[nodiscard]] bool HasDflash2() const noexcept { return dflash_ != nullptr; }
+  /// Whether a runtime projection vector is loaded (see ModelOptions).
+  /// Loaded vectors steer sessions by default (Strata's request default);
+  /// Session::SetProjectionEnabled switches per session.
+  [[nodiscard]] bool ProjectionLoaded() const noexcept {
+    return projection_loaded_;
+  }
   /// Trunk tensors the official GGUF keeps in F32 but this artifact stores
   /// as Q8_0 (see `ExpandedQ8_0Tensors`). The official MTP sidecar ships its
   /// inject as Q8_0, so the draft block is not counted.
@@ -220,6 +235,10 @@ private:
   std::unique_ptr<ext::qwen::qwen4exp::Stages> stages_;
   /// Rows of a narrow prompt pass (WeightSource::PreferredPrefillChunk).
   std::uint32_t prefill_chunk_{0};
+  /// Loaded projection (see ModelOptions::projection_vector_path); owned
+  /// here so the executor's device table stays valid for its lifetime.
+  ProjectionVector projection_;
+  bool projection_loaded_{false};
   std::unique_ptr<ModelWeights> weights_;
   std::unique_ptr<MtpWeights> mtp_weights_;
   std::unique_ptr<Dflash2> dflash_;
@@ -319,6 +338,12 @@ public:
       std::string* error_msg = nullptr, double* capture_ms = nullptr);
   [[nodiscard]] bool Evaluate(std::int32_t token,
                               std::string* error_msg = nullptr);
+  /// Toggles this session's runtime projection (armed by the model's
+  /// --projection-vector option). Takes effect at the next forward; a
+  /// request that never toggles keeps the session's current state, and a
+  /// model without a loaded vector ignores the toggle entirely.
+  void SetProjectionEnabled(bool enabled);
+  [[nodiscard]] bool ProjectionEnabled() const;
   struct DecodeResult {
     std::vector<std::int32_t> tokens;
     bool stop{false};

@@ -235,6 +235,31 @@ std::shared_ptr<Model> Model::Load(
       return nullptr;
     }
   }
+  if (!options.projection_vector_path.empty()) {
+    std::string warning;
+    if (!LoadControlVector(options.projection_vector_path, c.num_layers,
+                           c.hidden_size, "qwen4exp", &m->projection_,
+                           error_msg, &warning)) {
+      return nullptr;
+    }
+    const std::uint32_t lo =
+        std::max<std::uint32_t>(1, options.projection_layer_lo);
+    const std::uint32_t hi =
+        options.projection_layer_hi == 0
+            ? m->projection_.last_layer
+            : std::min(options.projection_layer_hi, m->projection_.last_layer);
+    if (lo > hi) {
+      AssignError(error_msg, "projection layer range " + std::to_string(lo) +
+                                 ".." + std::to_string(hi) + " is empty");
+      return nullptr;
+    }
+    m->projection_.first_layer = lo;
+    m->projection_.last_layer = hi;
+    m->projection_loaded_ = true;
+    if (!warning.empty()) {
+      std::fprintf(stderr, "gufo: warning: %s\n", warning.c_str());
+    }
+  }
   const bool dflash = !options.dflash_model_path.empty();
   m->device_ = rocm::DeviceModel::Upload(*m->weights_, m->mtp_weights_.get(),
                                          *m->source_, error_msg, dflash);
@@ -359,6 +384,7 @@ std::shared_ptr<Model> Model::Load(
   }
   exec.bf16_prefill_residual = options.traits->bf16_prefill_residual();
   exec.ops = options.ops;
+  exec.projection = m->projection_loaded_ ? &m->projection_ : nullptr;
   m->executor_ =
       rocm::Executor::Create(*m->device_, m->ngram_.get(), exec, error_msg);
   if (!m->executor_) {
@@ -643,6 +669,14 @@ bool Session::SyncDraftVocab(std::string* error_msg) {
 
 Session::~Session() {
   Dflash2::FreeState(d2_);
+}
+
+void Session::SetProjectionEnabled(bool enabled) {
+  session_->SetProjectionEnabled(enabled);
+}
+
+bool Session::ProjectionEnabled() const {
+  return session_->ProjectionEnabled();
 }
 
 void Session::ResetDraftPolicy() {
