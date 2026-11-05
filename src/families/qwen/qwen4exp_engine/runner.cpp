@@ -75,28 +75,42 @@ bool EndsTurn(const State& state, const Tokens& tokens, int token) {
 }
 
 struct QwenImageContext final : TextPromptContext {
+  /// `projection_identity` (one byte while a projection vector is loaded)
+  /// leads the prompt's cache identity and every image-prefix identity; a
+  /// text prompt under a loaded projection has no image prompt.
   explicit QwenImageContext(
-      std::shared_ptr<const models::qwen::vision::Prompt> image_prompt)
-      : prompt(std::move(image_prompt)) {
-    cache_identity = prompt->cache_identity;
+      std::shared_ptr<const models::qwen::vision::Prompt> image_prompt,
+      std::vector<std::uint8_t> projection_identity = {})
+      : prompt(std::move(image_prompt)),
+        projection(std::move(projection_identity)) {
+    cache_identity = projection;
+    if (!prompt)
+      return;
+    cache_identity.insert(cache_identity.end(), prompt->cache_identity.begin(),
+                          prompt->cache_identity.end());
     for (const auto& image : prompt->images) {
       const auto identity = prompt->IdentityForPrefix(image.grid.offset);
-      cache_prefixes.push_back(
-          {image.grid.offset, {identity.begin(), identity.end()}});
+      std::vector<std::uint8_t> bytes = projection;
+      bytes.insert(bytes.end(), identity.begin(), identity.end());
+      cache_prefixes.push_back({image.grid.offset, std::move(bytes)});
     }
   }
   [[nodiscard]] std::shared_ptr<const TextPromptContext> Realigned(
       std::span<const TextRunnerToken> tokens, std::size_t common,
       std::size_t seam, std::size_t aligned_seam) const override {
+    if (!prompt)
+      return nullptr;
     auto moved = models::qwen::vision::Realign(*prompt, tokens, common, seam,
                                                aligned_seam);
     if (!moved)
       return nullptr;
     return std::make_shared<QwenImageContext>(
         std::make_shared<const models::qwen::vision::Prompt>(
-            std::move(*moved)));
+            std::move(*moved)),
+        projection);
   }
   std::shared_ptr<const models::qwen::vision::Prompt> prompt;
+  std::vector<std::uint8_t> projection;
 };
 
 tokenization::ChatTemplateOptions QwenChatOptions(
@@ -172,13 +186,29 @@ TextPreparedPrompt PrepareQwenPrompt(
           encoder && has_images ? encoder->identity() : std::string_view{},
           max_context, request.cache_prompt ? &image_cache : nullptr));
   const auto cache_prefix = prompt->stable_prefix_tokens;
-  if (prompt->images.empty())
-    return {std::move(prompt->tokens), {}, cache_prefix};
+  // While a projection vector is loaded, its per-request state leads every
+  // cache identity, including each image-prefix boundary: a prefix prefilled
+  // under one state must not be restored for a request running under the
+  // other, so cross-state requests re-prefill (the flag only reaches device
+  // control state, never the restored continuation).
+  std::vector<std::uint8_t> projection_identity;
+  if (projection_loaded)
+    projection_identity.assign(1, request.projection.value_or(false) ? 1 : 0);
+  if (prompt->images.empty()) {
+    if (!projection_loaded)
+      return {std::move(prompt->tokens), {}, cache_prefix};
+    return {std::move(prompt->tokens),
+            std::make_shared<QwenImageContext>(nullptr,
+                                               std::move(projection_identity)),
+            cache_prefix};
+  }
   if (!encoder)
     throw std::invalid_argument(
         "image input requires a matching --mmproj BF16 sidecar");
   auto tokens = prompt->tokens;
-  return {std::move(tokens), std::make_shared<QwenImageContext>(prompt),
+  return {std::move(tokens),
+          std::make_shared<QwenImageContext>(prompt,
+                                             std::move(projection_identity)),
           cache_prefix};
 }
 
