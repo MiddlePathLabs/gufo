@@ -141,6 +141,17 @@
         "flash-next-q4"
       ],
       "help": "Steered layer range at the FFN/MoE combine boundary, LO-HI with 1 <= LO <= HI <= L-1 (default: every layer the vector carries)"
+    },
+    {
+      "name": "--projection-default-on",
+      "type": "boolean",
+      "commands": [
+        "serve"
+      ],
+      "providers": [
+        "flash-next-q4"
+      ],
+      "help": "Requests without a projection field steer; an explicit \"projection\": false still opts out (requires --projection-vector)"
     }
   ],
   "targets": {
