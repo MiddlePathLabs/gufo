@@ -202,6 +202,9 @@ public:
   void SetCancellationCheck(const CancellationCheck& check) override {
     session_->SetCancellationCheck(check);
   }
+  void SetProjectionEnabled(bool enabled) override {
+    session_->SetProjectionEnabled(enabled);
+  }
   [[nodiscard]] TextRunnerMeasuredResources MeasuredResources()
       const noexcept override {
     return {.per_request_state_bytes = session_->AllocatedBytes(),
@@ -376,6 +379,7 @@ public:
                 // points (Session::PrefillCheckpointBytes).
                 .in_pass_checkpoint = model_->TpCommunicator() == nullptr,
                 .partial_prefill_retention = true,
+                .runtime_projection = model_->ProjectionLoaded(),
                 // Sparse prefill tiles group four queries from each pass
                 // start: one selection block (compress ratio).
                 .prefill_alignment =

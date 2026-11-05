@@ -7,6 +7,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <filesystem>
 #include <memory>
 #include <optional>
@@ -16,6 +17,7 @@
 #include <string_view>
 #include <vector>
 
+#include "gufo/ext/options.hpp"
 #include "gufo/ext/registry.hpp"
 #include "src/platform/ffi/cpp/rust_callback.hpp"
 #include "src/runtime/cache/checkpoint_events.hpp"
@@ -264,6 +266,26 @@ bool TextLaunch::Pair() {
 bool TextLaunch::Load(const ext::ParsedOptions& provider_options,
                       std::string* text) {
   using std::chrono::milliseconds;
+  // The runtime projection is a provider option (extension.json):
+  // --projection-vector PATH and --projection-layers LO-HI.
+  std::string projection_vector_path;
+  std::uint32_t projection_layer_lo = 1;
+  std::uint32_t projection_layer_hi = 0;
+  if (const auto* path = ext::FindOption<std::string>(provider_options,
+                                                      "--projection-vector"))
+    projection_vector_path = *path;
+  if (const auto* layers = ext::FindOption<std::string>(
+          provider_options, "--projection-layers")) {
+    if (std::sscanf(layers->c_str(), "%u-%u", &projection_layer_lo,
+                    &projection_layer_hi) != 2) {
+      *text = "--projection-layers must be LO-HI";
+      return false;
+    }
+  }
+  if (config_.tp_world_size == 2 && !projection_vector_path.empty()) {
+    *text = "TP=2 does not serve a projection vector yet";
+    return false;
+  }
   auto& backend = context_.services().backend;
   backend = std::make_shared<TextModel>();
 #if defined(GUFO_HAS_TP2)
@@ -295,6 +317,7 @@ bool TextLaunch::Load(const ext::ParsedOptions& provider_options,
           .max_age = config_.cache_disk_max_age,
       },
       config_.vision_model_path, config_.cache_ram, config_.enable_yarn,
+      projection_vector_path, projection_layer_lo, projection_layer_hi,
       [&](const ext::TextProvider& provider, const core::GgufReader*,
           ext::TextRunnerOptions* options, std::string* error) {
         try {
