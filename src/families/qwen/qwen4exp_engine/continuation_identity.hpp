@@ -24,7 +24,8 @@ std::vector<std::uint8_t> Qwen4expCompatibilityIdentity(
     std::string_view artifact_scheme = ext::kGgufIdentityScheme,
     std::string_view draft_scheme = ext::kGgufIdentityScheme,
     std::string_view dflash2_fingerprint = {},
-    std::string_view dflash2_scheme = ext::kGgufIdentityScheme);
+    std::string_view dflash2_scheme = ext::kGgufIdentityScheme,
+    std::string_view adapters = "none");
 
 std::vector<std::uint8_t> Qwen4expProcessIdentity(
     const void* model, std::uint32_t max_context, bool use_mtp,

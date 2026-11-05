@@ -172,7 +172,7 @@ TextPreparedPrompt PrepareQwenPrompt(
     const ChatRequest& request, const tokenization::QwenTokenizer& tokenizer,
     const std::shared_ptr<models::qwen::vision::Encoder>& encoder,
     std::uint32_t max_context, tokenization::QwenChatDialect dialect,
-    models::qwen::vision::ImageCache& image_cache) {
+    models::qwen::vision::ImageCache& image_cache, bool projection_loaded) {
   const bool has_images = std::ranges::any_of(
       request.messages, [](const auto& m) { return !m.images.empty(); });
   const auto options = QwenChatOptions(request, max_context, dialect);
@@ -344,7 +344,8 @@ public:
           max_draft_tokens_, model_->DecodeConcurrency(),
           models::qwen4exp::RopePositionPolicy(model_->config().rope_scaling),
           artifact_scheme, draft_scheme,
-          dflash2 ? mtp_fingerprint : std::string{}, draft_scheme);
+          dflash2 ? mtp_fingerprint : std::string{}, draft_scheme,
+          model_->ProjectionAdapterIdentity());
     } else {
       component_identity_ = Qwen4expProcessIdentity(
           model_.get(), max_context_, use_mtp_, max_draft_tokens_,
@@ -530,7 +531,7 @@ public:
       const ChatRequest& request) const override {
     return PrepareQwenPrompt(request, model_->tokenizer(),
                              model_->VisionEncoder(), max_context_, dialect_,
-                             image_cache_);
+                             image_cache_, model_->ProjectionLoaded());
   }
 
   [[nodiscard]] std::optional<std::size_t> CountPromptTokens(
@@ -1036,8 +1037,7 @@ std::shared_ptr<ext::TextModelRunner> CreateRunner(
               use_dflash ? options.speculative.draft_model_path : std::string{},
           .vision_model_path = options.vision_model_path,
           .projection_vector_path = options.projection_vector_path,
-          .projection_layer_lo = options.projection_layer_lo,
-          .projection_layer_hi = options.projection_layer_hi,
+          .projection_layers = options.projection_layers,
           .decode_concurrency =
               DecodeConcurrencyForSessions(options.session_count),
           .rope_scaling = rope_scaling,

@@ -13,6 +13,7 @@
 #include <new>
 #include <optional>
 #include <span>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -38,6 +39,16 @@ void SetError(std::string* error, std::string message) {
 
 bool DiskCacheEnabled(const TextDiskCacheConfig& config) {
   return !config.directory.empty() && config.capacity_bytes > 0;
+}
+
+void RequireProjectionSupport(const ChatRequest& request,
+                              const TextModelRunner& runner) {
+  if (request.projection.value_or(false) &&
+      !runner.Descriptor().capabilities.runtime_projection) {
+    throw std::invalid_argument(
+        "projection requested but this model has no projection vector "
+        "loaded (--projection-vector)");
+  }
 }
 
 }  // namespace
@@ -215,8 +226,9 @@ struct InferenceBackend::Impl {
       bool cache_prompt = true, std::size_t cache_prefix_tokens = 0,
       const std::vector<std::string>& stop_sequences = {},
       InitialOutputState initial = InitialOutputState::kContent,
-      bool cache_persist = true, bool chat_template = false,
-      bool cache_capture = true, LoraSnapshot lora = {}) {
+      bool cache_persist = true, bool projection = false,
+      bool chat_template = false, bool cache_capture = true,
+      LoraSnapshot lora = {}) {
     Result result;
     result.prompt_tokens = prompt_tokens.size();
     result.client_id = client_id.empty() ? "anonymous" : client_id;
@@ -241,6 +253,7 @@ struct InferenceBackend::Impl {
             .cache_persist = cache_persist,
             .cache_capture = cache_capture,
             .cache_prefix_tokens = cache_prefix_tokens,
+            .projection = projection,
             .stop_sequences = stop_sequences,
             .chat_template = chat_template,
             .initial_output_state = {},
@@ -342,8 +355,7 @@ bool InferenceBackend::load(const std::string& model_path, std::string* error,
                             TextRunnerRamCacheOptions ram_cache_config,
                             bool enable_yarn,
                             const std::string& projection_vector_path,
-                            std::uint32_t projection_layer_lo,
-                            std::uint32_t projection_layer_hi,
+                            const std::string& projection_layers,
                             const PrepareRunnerOptions& prepare_runner_options,
                             const LoadProgress& on_progress) {
   // Stage boundaries, as rough shares of a typical load: the runner loads the
@@ -385,8 +397,7 @@ bool InferenceBackend::load(const std::string& model_path, std::string* error,
       .speculative = speculative_config,
       .vision_model_path = vision_model_path,
       .projection_vector_path = projection_vector_path,
-      .projection_layer_lo = projection_layer_lo,
-      .projection_layer_hi = projection_layer_hi,
+      .projection_layers = projection_layers,
       .disk_cache = disk_cache_config,
       .ram_cache = ram_cache_config,
       .enable_yarn = enable_yarn,
@@ -400,6 +411,11 @@ bool InferenceBackend::load(const std::string& model_path, std::string* error,
   if (runner == nullptr) {
     return false;
   }
+  if (!projection_vector_path.empty() &&
+      !runner->Descriptor().capabilities.runtime_projection) {
+    SetError(error, "--projection-vector is not supported by this model");
+    return false;
+  }
   report(0.9, "Preparing sessions and cache");
   return load(std::move(runner), error, session_count, scheduler_policy,
               disk_cache_config, ram_cache_config, options.lora);
@@ -411,7 +427,7 @@ bool InferenceBackend::load(const std::string&, std::string* error,
                             const TextSpeculativeConfig&,
                             const TextDiskCacheConfig&, const std::string&,
                             TextRunnerRamCacheOptions, bool, const std::string&,
-                            std::uint32_t, std::uint32_t,
+                            const std::string&,
                             const PrepareRunnerOptions&, const LoadProgress&) {
   SetError(error, "HIP engine is disabled");
   return false;
@@ -596,7 +612,7 @@ InferenceBackend::Result InferenceBackend::complete(
       state, std::move(prompt_tokens), request_start, max_tokens,
       sampling_config, is_cancelled, on_token, std::string(client_id), {},
       cache_prompt, 0, stop_sequences, InitialOutputState::kContent,
-      cache_persist, false, cache_capture, std::move(selection));
+      cache_persist, false, false, cache_capture, std::move(selection));
 }
 
 InferenceBackend::Result InferenceBackend::chat(
@@ -621,6 +637,7 @@ InferenceBackend::Result InferenceBackend::Impl::Chat(
   auto constrained = ConstrainChatRequest(request, state->scheduler->runner(),
                                           &effective_sampling);
   const auto& effective_request = constrained ? *constrained : request;
+  RequireProjectionSupport(effective_request, state->scheduler->runner());
   auto prompt = state->scheduler->runner().PreparePrompt(effective_request);
   if (!prompt.has_value() || prompt->tokens.empty()) {
     return {};
@@ -637,7 +654,8 @@ InferenceBackend::Result InferenceBackend::Impl::Chat(
       effective_sampling, is_cancelled, on_token, request.client_id,
       std::move(prompt->context), request.cache_prompt,
       prompt->cache_prefix_tokens, request.stop_sequences, initial,
-      request.cache_persist, true, request.cache_capture, std::move(selection));
+      request.cache_persist, effective_request.projection.value_or(false),
+      true, request.cache_capture, std::move(selection));
 }
 
 std::shared_ptr<InferenceBackend::GenerationRequest>
@@ -700,14 +718,7 @@ InferenceBackend::start_chat(const ChatRequest& request, std::size_t max_tokens,
       ConstrainChatRequest(request, state->scheduler->runner(),
                            &effective_sampling, &tool_format, &tool_dialect);
   const auto& effective_request = constrained ? *constrained : request;
-  if (effective_request.projection.value_or(false) &&
-      !state->scheduler->runner()
-           .Descriptor()
-           .capabilities.runtime_projection) {
-    throw std::invalid_argument(
-        "projection requested but this model has no projection vector "
-        "loaded (--projection-vector)");
-  }
+  RequireProjectionSupport(effective_request, state->scheduler->runner());
   auto prompt = state->scheduler->runner().PreparePrompt(effective_request);
   if (!prompt.has_value() || prompt->tokens.empty()) {
     // As the generic fallback, prepare again when waited, keeping the

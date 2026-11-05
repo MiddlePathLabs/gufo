@@ -1,7 +1,6 @@
 #include "src/serving/text/text_serve_launch.hpp"
 
 #include <chrono>
-#include <cstdio>
 #include <cstdint>
 #include <iostream>
 #include <limits>
@@ -221,18 +220,16 @@ std::optional<ServeResult> LaunchTextServer(ServeLaunchContext& context,
   // The runtime projection is a provider option (extension.json):
   // --projection-vector PATH and --projection-layers LO-HI.
   std::string projection_vector_path;
-  std::uint32_t projection_layer_lo = 1;
-  std::uint32_t projection_layer_hi = 0;
+  std::string projection_layers;
   if (const auto* path = ext::FindOption<std::string>(*provider_options,
                                                       "--projection-vector"))
     projection_vector_path = *path;
   if (const auto* layers = ext::FindOption<std::string>(
-          *provider_options, "--projection-layers")) {
-    if (std::sscanf(layers->c_str(), "%u-%u", &projection_layer_lo,
-                    &projection_layer_hi) != 2) {
-      std::cerr << "Error: --projection-layers must be LO-HI\n";
-      return ServeResult{.exit_code = 2};
-    }
+          *provider_options, "--projection-layers"))
+    projection_layers = *layers;
+  if (!projection_layers.empty() && projection_vector_path.empty()) {
+    std::cerr << "Error: --projection-layers requires --projection-vector\n";
+    return ServeResult{.exit_code = 2};
   }
   std::string err;
   ModelLoadLog load_log("text", config.model);
@@ -276,7 +273,7 @@ std::optional<ServeResult> LaunchTextServer(ServeLaunchContext& context,
           .model_artifact_fingerprint = {},
       },
       config.vision_model_path, config.cache_ram, config.enable_yarn,
-      projection_vector_path, projection_layer_lo, projection_layer_hi,
+      projection_vector_path, projection_layers,
       [&](const ext::TextProvider& provider, const core::GgufReader*,
           ext::TextRunnerOptions* options, std::string* error) {
         try {
