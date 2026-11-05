@@ -10,6 +10,17 @@
 
 namespace gufo::models::qwen4exp::rocm {
 
+/// Operands of the optional residual-stream projection a steered FFN/MoE
+/// combine applies between its residual write and the next mixer's grouped
+/// norm: `h <- h - scale * (h . dir) * dir`, per hyper-connection stream.
+/// `dir` is this layer's unit direction ([hidden]); `enable` is a device
+/// word reread at execution so a captured graph switches per forward
+/// (Session::Control::projection); `enable_rows` ([tokens]) is the
+/// multi-session batch alternative, indexed per token. A null `dir`, or a
+/// zero enable, keeps the kernel on exactly today's arithmetic.
+struct ProjectionArgs {
+  const float* dir{nullptr};
+
 /// Operands of HcMixQ8Fused: the decode combine HcCombineQ8_1 would run
 /// (res, block_out, inject, gamma, xn, xn_q8), the next mixer's Q8_0
 /// projections with its SiluScaleQ8_1 rows (lo, lo_q8 of `lo_q8_cols`), and
@@ -53,6 +64,8 @@ struct HcFusedMix {
   /// Optional: the steering term of block_out's write, applied to the row as
   /// the combine reads it (a null direction leaves it unsteered).
   ::gufo::hip::SteeringTerm steer{};
+  /// Optional: the residual projection applied after the combine's write.
+  ProjectionArgs proj;
 };
 /// Device bytes of HcMixQ8Fused's counters and intermediates. Allocate them
 /// zeroed once; every launch leaves its counters zero again, so captured
