@@ -92,6 +92,15 @@ per session, whatever the context.
 
 Register a GGUF LoRA with `--lora adapter.gguf`, adding `--lora-init-without-apply` to keep stock defaults, then select it per request with the server's `lora` field, for example `"lora":[{"id":0,"scale":1}]` ([request and default scales](../internal/server.md#text-adapters)). Flash-Next accepts dense factors at three projections in each of its 48 trunk layers: attention output (`attn_output`) on full-attention layers, GDN output (`ssm_out`) on linear-attention layers, and shared-expert down (`ffn_down_shexp`). Adapters that also target routed experts are refused. The MTP head and the DFlash2 drafter keep their original weights; the adapted target verifies their proposals, so greedy output still equals AR. Prism (Hadamard-folded) bases are refused, as are adapters whose metadata declares that basis. Adapted targets run without decode graphs, and requests with different selections decode in separate passes. Each registered file keeps its FP32 factors in device memory, even at scale zero.
 
+## N-gram row cache
+
+Gufo reads the model's n-gram embedding table from disk and keeps recently used
+rows in a 90 MiB RAM cache. For long histories that you resend after they leave
+the prompt cache, set `GUFO_NGRAM_CACHE_BYTES` when you start the server:
+`GUFO_NGRAM_CACHE_BYTES=2147483648` keeps 1.5 GiB of rows. As of November 2026,
+that cut disk reads 10.7× on 129k-token resends without changing speed. The
+cache rounds down to a power-of-two number of 90-byte rows.
+
 ## Images
 
 Gufo finds `mmproj-BF16.gguf` next to the target; pass `--mmproj PATH` to use

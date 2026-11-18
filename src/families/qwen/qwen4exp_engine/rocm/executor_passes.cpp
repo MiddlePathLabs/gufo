@@ -345,8 +345,11 @@ bool Executor::Forward(Session& session, std::span<const std::int32_t> tokens,
   };
   // The prefix is already queued. Wait once before the suffix so recording
   // its graph can reuse these pinned rows while the eager pass executes.
-  if (graph && ple_pending_ && !WaitPle(error_msg)) {
-    return false;
+  if (graph && ple_pending_) {
+    const GatherWaitTimer wait(session.ngram_counters_);
+    if (!WaitPle(error_msg)) {
+      return false;
+    }
   }
   {
     std::optional<hip::DeviceLoraPlan::Submission> submission;
