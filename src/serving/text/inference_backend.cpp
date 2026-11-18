@@ -110,6 +110,10 @@ std::size_t CountReasoningTokens(
 }
 
 struct InferenceBackend::Impl {
+  // Server-level projection default, set once from --projection-default-on
+  // before the server listens; read per request. Requests still override
+  // with an explicit ChatRequest::projection.
+  std::atomic<bool> projection_default{false};
   struct State {
     std::shared_ptr<TextGenerationScheduler> scheduler;
     std::shared_ptr<TextLoraRegistry> registry;
@@ -129,10 +133,6 @@ struct InferenceBackend::Impl {
     std::string model_path;
     std::string build_info;
   };
-  // Server-level projection default, set once from --projection-default-on
-  // before the server listens; read per request. Requests still override
-  // with an explicit ChatRequest::projection.
-  std::atomic<bool> projection_default{false};
 
   class ScheduledGenerationRequest final : public GenerationRequest {
   public:
