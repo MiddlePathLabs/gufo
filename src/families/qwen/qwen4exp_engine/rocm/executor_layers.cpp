@@ -930,8 +930,11 @@ bool Executor::HcMix(const DeviceMixer& m, const float* res, bool normed,
 
 bool Executor::PleFetch(Session& session, std::span<const std::int32_t> tokens,
                         bool speculative, std::string* error_msg) const {
-  if (ple_pending_ && !WaitPle(error_msg)) {
-    return false;
+  if (ple_pending_) {
+    const GatherWaitTimer wait(session.ngram_counters_);
+    if (!WaitPle(error_msg)) {
+      return false;
+    }
   }
   const Config& c = config();
   const auto n = static_cast<std::uint32_t>(tokens.size());
@@ -961,7 +964,10 @@ bool Executor::PleFetch(Session& session, std::span<const std::int32_t> tokens,
       }
       // Only one table read runs at a time: finish the prefetch, which had a
       // whole chunk to complete, then read the rows past it.
-      FinishPrefetch();
+      {
+        const GatherWaitTimer wait(session.ngram_counters_);
+        FinishPrefetch();
+      }
       const auto rest = tokens.subspan(shared);
       const auto rows = rest.size() * c.ple_heads;
       HashNgramRows(c, session.ngram_, rest,
@@ -981,7 +987,10 @@ bool Executor::PleFetch(Session& session, std::span<const std::int32_t> tokens,
       return prefetch_.tail;
     }
   }
-  FinishPrefetch();
+  {
+    const GatherWaitTimer wait(session.ngram_counters_);
+    FinishPrefetch();
+  }
   // Only proper prefixes need snapshots; the full batch keeps its live state.
   if (speculative) {
     for (std::uint32_t i = 0; i < n; ++i) {
@@ -1071,8 +1080,11 @@ bool Executor::Ple(const DeviceLayer& l, Session& session, std::uint32_t n,
                    std::span<PrefillCheckpoint* const> checkpoints,
                    bool projected) const {
   const Config& c = config();
-  if (!embeddings_ready && !WaitPle(error_msg)) {
-    return false;
+  if (!embeddings_ready) {
+    const GatherWaitTimer wait(session.ngram_counters_);
+    if (!WaitPle(error_msg)) {
+      return false;
+    }
   }
   if (!embeddings_ready && !prefetch_next_.empty()) {
     // A decode between layer groups first finishes the table read in
