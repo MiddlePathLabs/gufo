@@ -190,6 +190,10 @@ std::size_t CountReasoningTokens(
 }
 
 struct InferenceBackend::Impl {
+  // Server-level projection default, set once from --projection-default-on
+  // before the server listens; read per request. Requests still override
+  // with an explicit ChatRequest::projection.
+  std::atomic<bool> projection_default{false};
   struct State {
     std::shared_ptr<TextGenerationScheduler> scheduler;
     std::shared_ptr<TextLoraRegistry> registry;
@@ -232,10 +236,6 @@ struct InferenceBackend::Impl {
     std::size_t tp_max_requests{0};
 #endif
   };
-  // Server-level projection default, set once from --projection-default-on
-  // before the server listens; read per request. Requests still override
-  // with an explicit ChatRequest::projection.
-  std::atomic<bool> projection_default{false};
 
 #if defined(GUFO_HAS_TP2)
   /// One TP2 request on rank 0, from the command that opens it on rank 1 to
