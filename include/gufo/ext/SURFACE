@@ -149,6 +149,7 @@ src/families/qwen/qwen4exp_mmq/qwen4exp_mmq.h
 src/families/qwen/qwen4exp_model/config.hpp
 src/families/qwen/qwen4exp_model/model_traits.hpp
 src/families/qwen/qwen4exp_model/ngram.hpp
+src/families/qwen/qwen4exp_model/projection.hpp
 src/families/qwen/qwen4exp_model/rope_scaling.hpp
 src/families/qwen/qwen4exp_model/weights.hpp
 src/families/qwen/text/chat_template.hpp
