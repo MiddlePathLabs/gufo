@@ -2,11 +2,13 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <deque>
 #include <limits>
 #include <mutex>
 #include <optional>
+#include <string>
 
 #include "src/serving/text/generation_metrics.hpp"
 #include "src/serving/text/stop_sequences.hpp"
@@ -108,6 +110,9 @@ struct ScheduledRequest {
   bool cache_prompt{true};
   bool cache_persist{true};
   bool cache_capture{true};
+  std::string cache_keep;
+  std::chrono::milliseconds cache_keep_ttl{0};
+  std::string cache_from;
   std::size_t cache_prefix_tokens{0};
   // Tokens of the shared instructions (the leading system turns) the
   // runner may checkpoint for other conversations (#1672).
