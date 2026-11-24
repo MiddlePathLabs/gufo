@@ -7,7 +7,7 @@ use crate::ffi::{
 use crate::host::{Host, Raised, view};
 use crate::reply::{Answer, Answered, Broken, Ended, Socket, SocketFailed, Stream};
 use crate::{
-    cache_events, chat, completions, decision, embeddings, health, images, llama, media, models,
+    cache_events, cache_handles, chat, completions, decision, embeddings, health, images, llama, media, models,
     rerank, sdapi, socket, speech, text, transcription, unavailable, video, wire,
 };
 use axum::Router;
@@ -164,6 +164,8 @@ pub fn routes(host: &Host) -> Vec<Entry> {
             routes.push((&["/sdapi/v1/loras"], Methods::Get, text::unavailable_list));
         }
         routes.push((&["/lora-adapters"], Methods::GetPost, text::lora_adapters));
+        routes.push((&["/v1/cache/handles"], Methods::Get, cache_handles::list));
+        routes.push((&["/v1/cache/handles/release"], Methods::Post, cache_handles::release));
     }
     // Without the service these are missing routes.
     if host.embeddings().is_some() {

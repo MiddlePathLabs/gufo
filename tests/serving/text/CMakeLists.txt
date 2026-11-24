@@ -60,6 +60,7 @@ gufo_add_test(component_text_cache_test
     component_text_cache_prompt_test.cpp
     component_text_cache_writes_test.cpp
     component_text_cache_demotion_test.cpp
+    component_text_cache_handles_test.cpp
   LIBS gufo_cache_fake gufo_serving
   LABELS cpu server cache state lifecycle
   ${component_text_cache_timeout}

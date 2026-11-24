@@ -7,6 +7,7 @@
 
 mod app;
 mod cache_events;
+mod cache_handles;
 mod chat;
 mod completions;
 mod decision;
