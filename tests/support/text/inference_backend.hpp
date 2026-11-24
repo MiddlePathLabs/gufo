@@ -123,6 +123,10 @@ public:
   /// itself (ext::TextRunnerDescriptor::draft_limit).
   [[nodiscard]] std::optional<std::uint32_t> draft_limit() const;
   [[nodiscard]] std::vector<SessionState> session_states() const override;
+  [[nodiscard]] std::vector<CacheHandle> cache_handles(
+      std::size_t* pinned_bytes = nullptr,
+      std::size_t* budget_bytes = nullptr) const override;
+  bool release_cache_handle(std::string_view name) override;
   [[nodiscard]] std::optional<SharedState> shared_state() const override;
   [[nodiscard]] std::optional<PromptAdmissionBudget> prompt_admission_budget()
       const override;

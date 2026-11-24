@@ -375,12 +375,16 @@ impl Listener for Follow<'_, '_, '_> {
 pub struct Facts {
     pub details: Vec<u8>,
     pub timing: Vec<u8>,
+    /// What came of `cache_keep`.
+    pub kept: Vec<(&'static str, Vec<u8>)>,
 }
 
 impl Facts {
     pub fn answer(self, body: Vec<u8>) -> Answer {
+        let mut headers = vec![("Server-Timing", self.timing)];
+        headers.extend(self.kept);
         Answer {
-            headers: vec![("Server-Timing", self.timing)],
+            headers,
             details: self.details,
             ..Answer::ok(body)
         }
