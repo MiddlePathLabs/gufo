@@ -2,10 +2,12 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <deque>
 #include <limits>
 #include <mutex>
+#include <string>
 
 #include "src/serving/text/stop_sequences.hpp"
 #include "src/serving/text/text_generation_scheduler.hpp"
@@ -106,6 +108,9 @@ struct ScheduledRequest {
   bool cache_prompt{true};
   bool cache_persist{true};
   bool cache_capture{true};
+  std::string cache_keep;
+  std::chrono::milliseconds cache_keep_ttl{0};
+  std::string cache_from;
   std::size_t cache_prefix_tokens{0};
   // Align the prompt to a live frontier when admitted (#1154); the value
   // says whether a chat template trimmed reply whitespace.
