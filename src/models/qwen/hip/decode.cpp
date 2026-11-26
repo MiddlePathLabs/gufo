@@ -1,4 +1,5 @@
 #if defined(ENGINE_ENABLE_HIP)
+#include <bit>
 #include <gufo/ext/experimental/dispatch_telemetry.hpp>
 #include <gufo/ext/experimental/hip_utils.hpp>
 #include <optional>
@@ -77,6 +78,11 @@ tokenization::TokenId QwenGpuExecutor::ForwardTokenImpl(
   }
   graph_key.workload_identity = ExtendQwenGraphWorkloadIdentity(
       graph_key.workload_identity, self.arena_.RecurrentIoIdentity());
+  // A captured graph bakes the projection launches and their lambda.
+  if (self.projection_ != nullptr)
+    graph_key.workload_identity = ExtendQwenGraphWorkloadIdentity(
+        graph_key.workload_identity,
+        std::bit_cast<std::uint32_t>(self.ProjectionLambda()));
   const QwenGraphRejection graph_rejections = ResolveQwenGraphRejections(
       compute_logits, use_split_k_decode,
       !Adapted && graph.IsEnabled() &&
@@ -97,10 +103,12 @@ tokenization::TokenId QwenGpuExecutor::ForwardTokenImpl(
     if (steering)
       ExecuteSteeredDecodeStep(self.arena_, self.weights_, self.policy_,
                                token_id, pos, compute_logits, recurrent_state,
-                               &self.vision_input_, *steering);
+                               &self.vision_input_, *steering,
+                               self.PassProjection());
     else
       ExecuteDecodeStep(self.arena_, self.weights_, self.policy_, token_id, pos,
-                        compute_logits, recurrent_state, &self.vision_input_);
+                        compute_logits, recurrent_state, &self.vision_input_,
+                        self.PassProjection());
   };
   std::optional<DeviceLoraPlan::Submission> submission;
   if (self.lora_)
@@ -108,7 +116,8 @@ tokenization::TokenId QwenGpuExecutor::ForwardTokenImpl(
   if constexpr (Adapted) {
     ExecuteAdaptedDecodeStep(self.arena_, self.weights_, self.policy_, token_id,
                              pos, compute_logits, recurrent_state,
-                             &self.vision_input_, *self.lora_);
+                             &self.vision_input_, *self.lora_,
+                             self.PassProjection());
   } else if (graph_rejections == QwenGraphRejection::kNone) {
     if (graph.IsCapturedFor(graph_key)) {
       launch_captured_graph();

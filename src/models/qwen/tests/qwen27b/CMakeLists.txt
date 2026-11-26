@@ -31,6 +31,9 @@ endfunction()
 add_qwen27b_test(qwen27b_vision_test vision_test.cpp "cpu;vision;correctness")
 add_qwen27b_test(qwen27b_continuation_layout_test continuation_layout_test.cpp
   "cpu;correctness")
+# Loader checks run everywhere; a HIP build adds the row-projection kernel.
+add_qwen27b_test(qwen27b_projection_test projection_test.cpp
+  "cpu;projection;correctness")
 
 if (ENGINE_ENABLE_HIP)
   add_qwen27b_test(qwen27b_text_lora_test text_lora_test.cpp

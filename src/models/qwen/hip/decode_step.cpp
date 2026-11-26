@@ -37,7 +37,8 @@ void ExecuteDecodeStepImpl(QwenGpuArena& arena,
                            bool compute_logits,
                            QwenRecurrentStateIo recurrent_state,
                            models::qwen::vision::DeviceInput* image_input,
-                           const DeviceLoraPlan* lora) {
+                           const DeviceLoraPlan* lora,
+                           QwenPassProjection projection) {
   const auto* rope = image_input != nullptr ? image_input->rope() : nullptr;
   (void)token_id;
   const auto& config = weights.config;
@@ -238,9 +239,13 @@ void ExecuteDecodeStepImpl(QwenGpuArena& arena,
                 arena.stream);
     }
 
+    const DeviceLoraPlan* const mixer_steer = projection.ApplySteered(
+        lora, LoraSite(l, kLoraMixerOut), l,
+        models::qwen::QwenProjectionSite::kMixer,
+        attention_scratch.output.data(), 1, arena.stream);
     if (!SteerResidualNorm(
-            lora, LoraSite(l, kLoraMixerOut), decode_scratch.hidden.data(),
-            attention_scratch.output.data(),
+            mixer_steer, LoraSite(l, kLoraMixerOut),
+            decode_scratch.hidden.data(), attention_scratch.output.data(),
             static_cast<const float*>(layer.ffn_norm.data),
             decode_scratch.normed.data(), hidden_size, 1e-6F, arena.stream)) {
       gufo::models::qwen::ResidualAdd(module_ctx, decode_scratch.hidden,
@@ -285,23 +290,28 @@ void ExecuteDecodeStepImpl(QwenGpuArena& arena,
 
     // Residual Add, with the norm that reads it when steered.
     const std::uint32_t ffn_site = LoraSite(l, kLoraFfnDown);
-    const bool steered = lora != nullptr && lora->Steers(ffn_site);
+    const DeviceLoraPlan* const ffn_steer = projection.ApplySteered(
+        lora, ffn_site, l, models::qwen::QwenProjectionSite::kFfn,
+        ffn_scratch.out.data(), 1, arena.stream);
+    const bool steered = ffn_steer != nullptr && ffn_steer->Steers(ffn_site);
     if (steered && l + 1 < config.num_layers) {
       const auto next_norm =
           gufo::models::qwen::MakeAttnNormView(weights.layers[l + 1], config);
       normed_ready = SteerResidualNorm(
-          lora, ffn_site, decode_scratch.hidden.data(), ffn_scratch.out.data(),
+          ffn_steer, ffn_site, decode_scratch.hidden.data(),
+          ffn_scratch.out.data(),
           static_cast<const float*>(next_norm.weight.data),
           decode_scratch.normed.data(), hidden_size, next_norm.eps,
           arena.stream);
     } else if (steered && compute_logits) {
       normed_ready = SteerResidualNorm(
-          lora, ffn_site, decode_scratch.hidden.data(), ffn_scratch.out.data(),
+          ffn_steer, ffn_site, decode_scratch.hidden.data(),
+          ffn_scratch.out.data(),
           static_cast<const float*>(weights.output_norm.data),
           decode_scratch.normed.data(), hidden_size, 1e-6F, arena.stream);
-    } else if (!SteerResidual(lora, ffn_site, decode_scratch.hidden.data(),
-                              ffn_scratch.out.data(), 1, hidden_size,
-                              arena.stream)) {
+    } else if (!SteerResidual(
+                   ffn_steer, ffn_site, decode_scratch.hidden.data(),
+                   ffn_scratch.out.data(), 1, hidden_size, arena.stream)) {
       gufo::models::qwen::ResidualAdd(module_ctx, decode_scratch.hidden,
                                       ffn_scratch.out);
     }
@@ -343,10 +353,11 @@ void ExecuteDecodeStep(QwenGpuArena& arena,
                        tokenization::TokenId token_id, std::uint32_t pos,
                        bool compute_logits,
                        QwenRecurrentStateIo recurrent_state,
-                       models::qwen::vision::DeviceInput* image_input) {
+                       models::qwen::vision::DeviceInput* image_input,
+                       QwenPassProjection projection) {
   ExecuteDecodeStepImpl<false>(arena, weights, policy, token_id, pos,
                                compute_logits, recurrent_state, image_input,
-                               nullptr);
+                               nullptr, projection);
 }
 void ExecuteSteeredDecodeStep(QwenGpuArena& arena,
                               const models::QwenModelWeights& weights,
@@ -355,10 +366,11 @@ void ExecuteSteeredDecodeStep(QwenGpuArena& arena,
                               bool compute_logits,
                               QwenRecurrentStateIo recurrent_state,
                               models::qwen::vision::DeviceInput* image_input,
-                              const DeviceLoraPlan& steering) {
+                              const DeviceLoraPlan& steering,
+                              QwenPassProjection projection) {
   ExecuteDecodeStepImpl<false>(arena, weights, policy, token_id, pos,
                                compute_logits, recurrent_state, image_input,
-                               &steering);
+                               &steering, projection);
 }
 void ExecuteAdaptedDecodeStep(QwenGpuArena& arena,
                               const models::QwenModelWeights& weights,
@@ -367,10 +379,11 @@ void ExecuteAdaptedDecodeStep(QwenGpuArena& arena,
                               bool compute_logits,
                               QwenRecurrentStateIo recurrent_state,
                               models::qwen::vision::DeviceInput* image_input,
-                              const DeviceLoraPlan& lora) {
+                              const DeviceLoraPlan& lora,
+                              QwenPassProjection projection) {
   ExecuteDecodeStepImpl<true>(arena, weights, policy, token_id, pos,
                               compute_logits, recurrent_state, image_input,
-                              &lora);
+                              &lora, projection);
 }
 
 }  // namespace gufo::hip
