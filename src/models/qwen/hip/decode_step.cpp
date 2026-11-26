@@ -36,7 +36,8 @@ void ExecuteDecodeStepImpl(QwenGpuArena& arena,
                            bool compute_logits,
                            QwenRecurrentStateIo recurrent_state,
                            models::qwen::vision::DeviceInput* image_input,
-                           const DeviceLoraPlan* lora) {
+                           const DeviceLoraPlan* lora,
+                           QwenPassProjection projection) {
   const auto* rope = image_input != nullptr ? image_input->rope() : nullptr;
   (void)token_id;
   const auto& config = weights.config;
@@ -217,6 +218,8 @@ void ExecuteDecodeStepImpl(QwenGpuArena& arena,
                 attention_scratch.output.data(), 1, arena.stream);
 
     {
+      projection.Apply(l, models::qwen::QwenProjectionSite::kMixer,
+                       attention_scratch.output.data(), 1, arena.stream);
       gufo::models::qwen::ResidualAdd(module_ctx, decode_scratch.hidden,
                                       attention_scratch.output);
 
@@ -245,6 +248,8 @@ void ExecuteDecodeStepImpl(QwenGpuArena& arena,
                 ffn_scratch.out.data(), 1, arena.stream);
 
     // Residual Add
+    projection.Apply(l, models::qwen::QwenProjectionSite::kFfn,
+                     ffn_scratch.out.data(), 1, arena.stream);
     gufo::models::qwen::ResidualAdd(module_ctx, decode_scratch.hidden,
                                     ffn_scratch.out);
 
@@ -284,10 +289,11 @@ void ExecuteDecodeStep(QwenGpuArena& arena,
                        tokenization::TokenId token_id, std::uint32_t pos,
                        bool compute_logits,
                        QwenRecurrentStateIo recurrent_state,
-                       models::qwen::vision::DeviceInput* image_input) {
+                       models::qwen::vision::DeviceInput* image_input,
+                       QwenPassProjection projection) {
   ExecuteDecodeStepImpl<false>(arena, weights, policy, token_id, pos,
                                compute_logits, recurrent_state, image_input,
-                               nullptr);
+                               nullptr, projection);
 }
 void ExecuteAdaptedDecodeStep(QwenGpuArena& arena,
                               const models::QwenModelWeights& weights,
@@ -296,10 +302,11 @@ void ExecuteAdaptedDecodeStep(QwenGpuArena& arena,
                               bool compute_logits,
                               QwenRecurrentStateIo recurrent_state,
                               models::qwen::vision::DeviceInput* image_input,
-                              const DeviceLoraPlan& lora) {
+                              const DeviceLoraPlan& lora,
+                              QwenPassProjection projection) {
   ExecuteDecodeStepImpl<true>(arena, weights, policy, token_id, pos,
                               compute_logits, recurrent_state, image_input,
-                              &lora);
+                              &lora, projection);
 }
 
 }  // namespace gufo::hip
