@@ -25,6 +25,7 @@
 #include <string_view>
 
 #include "src/models/inkling2/hip/fast.hpp"
+#include "src/models/inkling2/hip/projection.hpp"
 #include "src/models/inkling2/hip/kernels.hpp"
 
 namespace gufo::models::inkling2 {
@@ -448,6 +449,41 @@ struct Engine::Impl {
   void* d_qa = nullptr;      // wide steps: quantized GEMV inputs
   float* d_qs = nullptr;
   int* d_step;  // {token, position, row within its session}
+  // ---- runtime attention-writer projection (Engine::SetProjection) ----
+  // Unit directions [24][kProjectRankMax][2304] and per-layer scales; empty
+  // ranks leave a layer unsteered. A decode or verification step with any
+  // steered row copies every row's lambda into d_proj_rows (fixed address,
+  // read inside the captured graph) and takes its own graph key; a step with
+  // none launches nothing extra.
+  float* d_proj_dir = nullptr;
+  std::array<kk::ProjectScales, 24> proj_scales{};
+  bool proj_loaded = false;
+  bool proj_step = false;  // the decode step being built has a steered row
+  float* d_proj_rows = nullptr;
+  float* h_proj_rows = nullptr;  // pinned
+  // Free below the context buckets (multiples of 2048, times 128); bits 28-30
+  // are taken (kSteerGraphBit).
+  static constexpr int kProjKey = 1 << 17;
+  const float* ProjDir(int ip) const {
+    return d_proj_dir + static_cast<std::size_t>(ip) * kk::kProjectRankMax *
+                            kEmbd;
+  }
+  /// Sets the step's per-row lambdas; returns whether any row is steered.
+  bool StageProjection(const float* lambdas, int n) {
+    proj_step = false;
+    if (!proj_loaded)
+      return false;
+    for (int r = 0; r < n; ++r) {
+      h_proj_rows[r] = lambdas[r];
+      proj_step |= lambdas[r] != 0.f;
+    }
+    if (proj_step)
+      Check(hipMemcpyAsync(d_proj_rows, h_proj_rows,
+                           static_cast<std::size_t>(n) * sizeof(float),
+                           hipMemcpyHostToDevice, ds),
+            "projection rows");
+    return proj_step;
+  }
   unsigned* d_counter;
   unsigned* d_ccnt;     // fused controller apply + norm: [kMaxB][4]
   unsigned* d_moe_cnt;  // fused expert gate/up + down: [2][kMaxB * 8]
@@ -679,6 +715,8 @@ struct Engine::Impl {
       (void)hipHostFree(h_ls_u);
     if (h_ls_out)
       (void)hipHostFree(h_ls_out);
+    if (h_proj_rows)
+      (void)hipHostFree(h_proj_rows);
     if (ev_fork)
       (void)hipEventDestroy(ev_fork);
     if (ev_join)
@@ -1395,9 +1433,12 @@ struct Engine::Impl {
         ss.lora_->Add(AttentionSite(ip), Ob, AOp, T,
                       ::gufo::hip::LowRankRegime::Matrix, s);
     }
-    // A steering-only plan steers the write as its consumers read it.
+    // A steering-only plan steers the write as its consumers read it, unless
+    // the projection below has to read the steered write first.
+    const bool projects = proj_loaded && ss.projection_lambda_ != 0.f;
     const ::gufo::hip::SteeringTerm attn_steer =
-        PrefillSteer<Adapted>(ss, AttentionSite(ip));
+        projects ? ::gufo::hip::SteeringTerm{}
+                 : PrefillSteer<Adapted>(ss, AttentionSite(ip));
     const float* attn_sv = attn_steer.v;
     const float* attn_ss = nullptr;
     if constexpr (Adapted) {
@@ -1409,6 +1450,10 @@ struct Engine::Impl {
         ss.lora_->Steer(AttentionSite(ip), AOp, SteerRows(T), s);
       }
     }
+    // The writer's projection, before the convolution captures or reads it.
+    if (projects)
+      kk::ProjectRows(s, AOp, T, kEmbd, ProjDir(ip), proj_scales[ip],
+                      ss.projection_lambda_, nullptr);
     // E. residual / block bookkeeping
     if (ubatch_cps != nullptr) {
       for (const auto& cp : *ubatch_cps) {
@@ -2106,6 +2151,15 @@ struct Engine::Impl {
                 ::gufo::hip::LowRankRegime::SmallRows, ds);
       plan->Steer(AttentionSite(ip), d_ao, SteerRows(nb), ds);
     }
+    if (proj_step) {
+      // The projection reads the steered write, so a fused term runs in place.
+      if constexpr (!Adapted) {
+        if (steer_ != nullptr)
+          steer_->Steer(AttentionSite(ip), d_ao, SteerRows(nb), ds);
+      }
+      kk::ProjectRows(ds, d_ao, nb, kEmbd, ProjDir(ip), proj_scales[ip], 0.f,
+                      d_proj_rows);
+    }
     {
       fs::ConvResidArgs ca{};
       ca.x = d_ao;
@@ -2117,8 +2171,10 @@ struct Engine::Impl {
       ca.blk = nullptr;
       ca.cap = VCap(slot_idx);
       ca.ri = VRows();
-      if constexpr (!Adapted)
-        FuseSteer(ca, AttentionSite(ip), d_steer_scale);
+      if constexpr (!Adapted) {
+        if (!proj_step)
+          FuseSteer(ca, AttentionSite(ip), d_steer_scale);
+      }
       if (ip % static_cast<int>(cfg->attn_res_block) == 0) {
         ca.blk = NewBlock();
         d_states[d_ns++] = ca.blk;
@@ -2543,8 +2599,17 @@ struct Engine::Impl {
                            48 * sizeof(fs::SlotEntry), hipMemcpyDeviceToDevice,
                            ds),
             "slot table");
+    float lambdas[kMaxB];
+    for (int b = 0; b < n; ++b)
+      lambdas[b] = sess[b]->projection_lambda_;
+    const bool projected = StageProjection(lambdas, n);
+    struct ProjOff {
+      bool* f;
+      ~ProjOff() { *f = false; }
+    } proj_off{&proj_step};
     const int key = ctx * 128 + n + (decode_prefetch ? (1 << 29) : 0) +
-                    (steer != nullptr ? kSteerGraphBit : 0);
+                    (steer != nullptr ? kSteerGraphBit : 0) +
+                    (projected ? kProjKey : 0);
     std::uint32_t* const status = h_lora_status;
     const bool checked = Adapted || steer != nullptr;
     if constexpr (Adapted) {
@@ -2692,10 +2757,20 @@ struct Engine::Impl {
         *one = true;
       }
     } off{&verify_mode, &verify_one_session};
+    float lambdas[kMaxB];
+    for (int g = 0, b = 0; g < ng; ++g)
+      for (int j = 0; j < counts[g]; ++j, ++b)
+        lambdas[b] = sess[g]->projection_lambda_;
+    const bool projected = StageProjection(lambdas, n);
+    struct ProjOff {
+      bool* f;
+      ~ProjOff() { *f = false; }
+    } proj_off{&proj_step};
     // Several sessions take the per-row attention kernel: their own graphs.
     const int key = ctx * 128 + n + (ng > 1 ? (1 << 28) : 0) +
                     (decode_prefetch ? (1 << 29) : 0) +
-                    (steer != nullptr ? kSteerGraphBit : 0);
+                    (steer != nullptr ? kSteerGraphBit : 0) +
+                    (projected ? kProjKey : 0);
     const int fkey = -key;  // failed verification captures
     std::uint32_t* const status = h_lora_status;
     const bool checked = Adapted || steer != nullptr;
@@ -3656,6 +3731,47 @@ bool Engine::has_drafter() const {
 
 const Drafter* Engine::drafter() const {
   return impl_->dsp.get();
+}
+
+bool Engine::SetProjection(const InklingProjection& p, std::string* error) {
+  const std::lock_guard lock(mutex_);
+  Impl& I = *impl_;
+  if (p.num_layers != weights_.config.n_phys || p.hidden != kEmbd ||
+      p.num_layers > I.proj_scales.size()) {
+    if (error)
+      *error = "projection shape does not match the model";
+    return false;
+  }
+  const std::size_t floats =
+      static_cast<std::size_t>(p.num_layers) * kk::kProjectRankMax * kEmbd;
+  static_assert(kMaxProjectionRank == kk::kProjectRankMax);
+  if (I.d_proj_dir == nullptr) {
+    I.d_proj_dir = static_cast<float*>(AllocDevice(floats * 4, "projection"));
+    I.scratch_allocs.push_back(I.d_proj_dir);
+    I.d_proj_rows =
+        static_cast<float*>(AllocDevice(Impl::kMaxB * 4, "projection rows"));
+    I.scratch_allocs.push_back(I.d_proj_rows);
+    Check(hipHostMalloc(reinterpret_cast<void**>(&I.h_proj_rows),
+                        Impl::kMaxB * sizeof(float)),
+          "projection rows");
+  }
+  Check(hipMemcpy(I.d_proj_dir, p.directions.data(), floats * 4,
+                  hipMemcpyHostToDevice),
+        "projection upload");
+  for (std::uint32_t l = 0; l < p.num_layers; ++l) {
+    kk::ProjectScales sc{};
+    sc.rank = static_cast<int>(p.Rank(l));
+    for (int k = 0; k < sc.rank; ++k)
+      sc.s[k] = p.scales[static_cast<std::size_t>(l) * kMaxProjectionRank + k];
+    I.proj_scales[l] = sc;
+  }
+  I.proj_loaded = !p.Empty();
+  I.DropGraphs();
+  return true;
+}
+
+bool Engine::has_projection() const {
+  return impl_->proj_loaded;
 }
 
 bool Engine::DraftReady(const Session& s) const {
