@@ -117,7 +117,6 @@ setup](../../examples/gpustack/README.md) for dashboards.
 | `GET /props` | The model, build, session count, context and default sampling, in llama-server's shape |
 | `POST /apply-template` | The prompt a Chat Completions body renders to |
 | `GET /cache`, `GET /cache/events` | With `--cache-events`, the retained checkpoints and their changes ([experimental](../cache.md#watching-the-cache)) |
-| `GET /v1/cache/handles`, `POST /v1/cache/handles/release` | List and release [named cache handles](../cache.md#per-request-controls) |
 
 A long request whose draft acceptance in `/slots` stays far above the model's
 usual rate is often repeating itself.
