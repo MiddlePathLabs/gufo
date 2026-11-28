@@ -1,7 +1,7 @@
 // Runtime attention-writer projection kernel for Inkling 2 Mini. MIT.
-#include "src/models/inkling2/hip/projection.hpp"
-
 #include <hip/hip_runtime.h>
+
+#include "src/models/inkling2/hip/projection.hpp"
 
 namespace gufo::models::inkling2::hip {
 namespace {
