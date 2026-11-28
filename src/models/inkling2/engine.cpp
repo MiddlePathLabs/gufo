@@ -21,8 +21,8 @@
 #include <string>
 
 #include "src/models/inkling2/hip/fast.hpp"
-#include "src/models/inkling2/hip/projection.hpp"
 #include "src/models/inkling2/hip/kernels.hpp"
+#include "src/models/inkling2/hip/projection.hpp"
 
 namespace gufo::models::inkling2 {
 namespace {
@@ -433,8 +433,8 @@ struct Engine::Impl {
   float* h_proj_rows = nullptr;  // pinned
   static constexpr int kProjKey = 1 << 30;
   const float* ProjDir(int ip) const {
-    return d_proj_dir + static_cast<std::size_t>(ip) * kk::kProjectRankMax *
-                            kEmbd;
+    return d_proj_dir +
+           static_cast<std::size_t>(ip) * kk::kProjectRankMax * kEmbd;
   }
   /// Sets the step's per-row lambdas; returns whether any row is steered.
   bool StageProjection(const float* lambdas, int n) {
@@ -1268,7 +1268,7 @@ struct Engine::Impl {
     // The writer's projection, before the convolution captures or reads it.
     if (proj_loaded && ss.projection_lambda_ != 0.f)
       kk::ProjectRows(s, AOp, T, kEmbd, ProjDir(ip), proj_scales[ip],
-                        ss.projection_lambda_, nullptr);
+                      ss.projection_lambda_, nullptr);
     // E. residual / block bookkeeping
     if (ubatch_cps != nullptr) {
       for (const auto& cp : *ubatch_cps) {
@@ -1825,7 +1825,7 @@ struct Engine::Impl {
       GenericG(L.attn_output, d_ob, d_ao);
     if (proj_step)
       kk::ProjectRows(ds, d_ao, nb, kEmbd, ProjDir(ip), proj_scales[ip], 0.f,
-                        d_proj_rows);
+                      d_proj_rows);
     {
       fs::ConvResidArgs ca{};
       ca.x = d_ao;
