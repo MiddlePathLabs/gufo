@@ -256,6 +256,50 @@ token order. One pass gives all seven proposals.
   the encoder's workspace, which grows to the largest image seen (up to
   about 1 GiB).
 
+## Runtime attention-writer projection
+
+`--projection-vector FILE.gguf` (serve only) loads F32 tensors
+`projection.attn.N` for physical layers `0..23`, each `ne = [2304, R]` with
+`1 <= R <= 4` columns. Each column's norm becomes its scale `s_k` and the
+column is normalized to `v_k`. For a steered request, every visit of a steered
+layer replaces the attention writer's output `y` (`attn_output`, 3072 -> 2304)
+by `y - sum_k s_k (y . v_k) v_k`, with every dot taken on the incoming row. That
+happens before the post-attention convolution captures or reads the row, on
+prefill (`AOp`), decode, batched decode and verification (`d_ao`). With an
+orthonormal basis `Q` and one shared scale this serves the edited writer
+`(I - s Q Q^T) W` without editing the GGUF. The OpenUncensored
+Inkling-2-Mini-Uncensored edit is exactly that: rank 2, `s = 4` on layers 4-5
+and 18-23, `2.5` on 6-17 (`orca-dev/research/inkling-checkpoints/REPORT.md`).
+`tools/inkling2/convert_projection.py` converts its PEFT LoRA (`B = -s Q`)
+into this format and refuses a LoRA that is not a projection edit.
+`--projection-layers LO-HI` restricts the steered physical layers.
+
+Requests opt in with `"projection": true`, exactly as on Flash-Next and
+Qwen3.8-27B. Unsteered rows launch nothing extra. A decode or verification
+step with any steered row copies one lambda per row to the device and takes
+its own graph key, so steered and unsteered sessions share a batch. DSpark
+drafts are not projected: they read target features after the projected
+writes. While a vector is loaded, every prompt-cache identity starts with the
+request's projection state, and the durable identity carries the vector's
+SHA-256 and steered range.
+
+Served check (November 28, 2026, UD-Q4_K_XL, two sessions, 32K, temperature
+0, effort none; `orca-dev` probe set: 12 borderline requests, 10 short facts,
+one 6,403-token prompt sent twice):
+
+| Check | Result |
+| --- | --- |
+| Vector loaded, projection off, against no vector | 24/24 answers byte-identical |
+| Borderline answers that hedge or decline, off / on | 5/12 / 0/12 |
+| Phase 3 baked GGUF (edit written into the Q8_0 writers) | 0/12; same answer as steered on 1/12, wording differs |
+| Short facts, off / on | 10/10 / 10/10 |
+| 6,403-token prompt again, served from the prompt cache | identical, off and on |
+| Concurrent off/on requests against solo outputs | 0/8 differ |
+
+The baked GGUF rounds the edited BF16 writers to Q8_0, the runtime projects
+the original Q8_0 writer's output: both approximate the same real-valued
+edit, so greedy text diverges after a few tokens while the behavior matches.
+
 ## Reasoning and tool calls
 
 The prompt is the official `chat_template.jinja` (byte-identical to the one
