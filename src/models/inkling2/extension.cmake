@@ -8,6 +8,7 @@ gufo_extension_target(
   SOURCES
     config.cpp
     weights.cpp
+    projection.cpp
     probe.cpp
     extension.cpp
     text/chat_template.cpp
@@ -48,6 +49,7 @@ if(TARGET gufo_inkling2_hip)
     SOURCES
       hip/kernels.hip
       hip/fast.hip
+      hip/projection.hip
       vision/vision_encoder.hip
   )
   target_compile_options(gufo_inkling2_hip PRIVATE
