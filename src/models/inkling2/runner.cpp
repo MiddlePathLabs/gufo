@@ -12,7 +12,6 @@
 #include "src/models/inkling2/runner.hpp"
 
 #include <algorithm>
-#include <ranges>
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -35,6 +34,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <ranges>
 #include <shared_mutex>
 #include <span>
 #include <sstream>
@@ -2743,10 +2743,9 @@ std::shared_ptr<ext::TextModelRunner> CreateInkling2TextRunner(
     if (!options.projection_vector_path.empty()) {
       InklingProjection projection;
       std::string warning;
-      if (!LoadInklingProjection(options.projection_vector_path,
-                                 engine->config().n_phys,
-                                 engine->config().n_embd, &projection, &why,
-                                 &warning) ||
+      if (!LoadInklingProjection(
+              options.projection_vector_path, engine->config().n_phys,
+              engine->config().n_embd, &projection, &why, &warning) ||
           !SelectInklingProjectionLayers(options.projection_layers, &projection,
                                          &why) ||
           !engine->SetProjection(projection, &why)) {
@@ -2760,14 +2759,14 @@ std::shared_ptr<ext::TextModelRunner> CreateInkling2TextRunner(
           "attn-writer-v1;layers=" + std::to_string(projection.first_layer) +
           "-" + std::to_string(projection.last_layer) +
           ";sha256=" + InklingProjectionFingerprint(projection);
-      std::fprintf(stderr,
-                   "inkling2: runtime projection loaded: %u layers steered in "
-                   "%u-%u (off unless a request sets \"projection\": true)\n",
-                   static_cast<unsigned>(std::ranges::count_if(
-                       std::views::iota(0u, projection.num_layers),
-                       [&](std::uint32_t l) { return projection.Rank(l) > 0; })),
-                   projection.first_layer,
-                   projection.last_layer);
+      std::fprintf(
+          stderr,
+          "inkling2: runtime projection loaded: %u layers steered in "
+          "%u-%u (off unless a request sets \"projection\": true)\n",
+          static_cast<unsigned>(std::ranges::count_if(
+              std::views::iota(0u, projection.num_layers),
+              [&](std::uint32_t l) { return projection.Rank(l) > 0; })),
+          projection.first_layer, projection.last_layer);
     }
     const auto identity =
         BuildIdentity(options, *reader, *engine, fingerprint, draft_fingerprint,
