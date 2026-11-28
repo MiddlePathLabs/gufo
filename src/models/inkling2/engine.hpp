@@ -30,6 +30,7 @@ class StateAccount;
 
 #include "src/models/inkling2/config.hpp"
 #include "src/models/inkling2/drafter.hpp"
+#include "src/models/inkling2/projection.hpp"
 #include "src/models/inkling2/weights.hpp"
 
 namespace gufo::models::inkling2 {
@@ -126,6 +127,10 @@ public:
   void PrepareRestore(std::size_t rows);
   /// Rows backed past a frontier: one prefill key tile.
   static constexpr std::size_t kKvMarginRows = 64;
+  /// Strength of the engine's runtime projection for this session's next
+  /// passes (Engine::SetProjection); zero runs the unmodified arithmetic.
+  void set_projection_lambda(float lambda) { projection_lambda_ = lambda; }
+  [[nodiscard]] float projection_lambda() const { return projection_lambda_; }
 
 private:
   friend class Engine;
@@ -134,6 +139,7 @@ private:
   Session() = default;
   SessionHooks* hooks_ = nullptr;
   std::size_t pos_ = 0;
+  float projection_lambda_ = 0.f;
   std::size_t verify_rows_ = 0;  // rows of an uncommitted verification
   std::size_t verify_row0_ = 0;  // its first row in the verification step
   Drafter::State draft_;         // drafter context (Engine::AttachDrafter)
@@ -345,6 +351,12 @@ public:
   [[nodiscard]] bool has_drafter() const;
   /// The attached drafter (null without one).
   [[nodiscard]] const Drafter* drafter() const;
+  /// Loads the runtime attention-writer projection (see InklingProjection)
+  /// every session may opt into with Session::set_projection_lambda. Call
+  /// before any session runs.
+  [[nodiscard]] bool SetProjection(const InklingProjection& projection,
+                                   std::string* error);
+  [[nodiscard]] bool has_projection() const;
   [[nodiscard]] bool DraftReady(const Session& s) const;
   int Propose(Session& s, std::int32_t anchor, int n, std::int32_t* out,
               float* confidence = nullptr, const Drafter::More& more = {},

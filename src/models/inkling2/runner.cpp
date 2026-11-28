@@ -12,6 +12,7 @@
 #include "src/models/inkling2/runner.hpp"
 
 #include <algorithm>
+#include <ranges>
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -148,6 +149,10 @@ public:
   /// Polled between a prefill pass's visits (Engine::Forward).
   void SetCancellationCheck(const CancellationCheck& check) override {
     cancelled = check;
+  }
+  /// The host's per-request opt-in, before restore, prefill or generation.
+  void SetProjectionEnabled(bool enabled) override {
+    session_->set_projection_lambda(enabled ? 1.f : 0.f);
   }
   CancellationCheck cancelled;
   [[nodiscard]] g::TextRunnerMeasuredResources MeasuredResources()
@@ -361,6 +366,7 @@ public:
     d.capabilities.prefix_reuse = true;
     d.capabilities.in_pass_checkpoint = true;
     d.capabilities.max_in_pass_checkpoints = Engine::kMaxPassCheckpoints;
+    d.capabilities.runtime_projection = engine_->has_projection();
     // A lone decoding request runs DecodeStep (with the drafter several tokens
     // a step; greedy rows' argmax on the device); concurrent ones keep batched
     // one-token steps.
@@ -701,6 +707,14 @@ public:
       }
       context->header_names = request.response_format == nullptr;
     }
+    // While a projection is loaded the request's projection state leads every
+    // cache identity, each image-prefix boundary included: state prefilled
+    // steered is never restored for an unsteered request, or the reverse.
+    const bool projection_loaded = engine_->has_projection();
+    const std::uint8_t projection_state =
+        request.projection.value_or(false) ? 1 : 0;
+    if (projection_loaded && images.empty())
+      context->cache_identity.assign(1, projection_state);
     if (!images.empty()) {
       // The placeholders of image k are the next images[k]->count entries of
       // pt.image_positions.
@@ -726,17 +740,23 @@ public:
       feed(vision_identity_.data(), vision_identity_.size());
       for (const auto& e : images) {
         const auto before = running.Digest();
-        context->cache_prefixes.push_back(
-            {e->first,
-             e == images.front()
-                 ? std::vector<std::uint8_t>{}
-                 : std::vector<std::uint8_t>(before.begin(), before.end())});
+        std::vector<std::uint8_t> prefix_identity;
+        if (projection_loaded)
+          prefix_identity.push_back(projection_state);
+        if (e != images.front())
+          prefix_identity.insert(prefix_identity.end(), before.begin(),
+                                 before.end());
+        context->cache_prefixes.push_back({e->first, std::move(prefix_identity)});
         const std::uint64_t pos[2] = {e->first, e->count};
         feed(pos, sizeof pos);
         feed(e->image->digest.data(), e->image->digest.size());
       }
       const auto full = running.Finish();
-      context->cache_identity.assign(full.begin(), full.end());
+      context->cache_identity.clear();
+      if (projection_loaded)
+        context->cache_identity.push_back(projection_state);
+      context->cache_identity.insert(context->cache_identity.end(),
+                                     full.begin(), full.end());
       context->images = std::move(images);
     }
     return g::TextPreparedPrompt{std::move(*tokens), std::move(context),
@@ -2336,6 +2356,7 @@ cache::Identity BuildIdentity(const ext::TextRunnerOptions& options,
                               const Engine& engine,
                               const std::string& fingerprint,
                               const std::string& draft_fingerprint,
+                              const std::string& projection_identity,
                               std::string* error) {
   const auto& c = engine.config();
   ::inkling2::text::TokenizerData tokenizer;
@@ -2383,6 +2404,9 @@ cache::Identity BuildIdentity(const ext::TextRunnerOptions& options,
      << " log_scale:" << c.log_scale_floor << '/' << c.log_scale_alpha
      << " rms_eps:" << c.rms_eps << '\n'
      << "adapters=none\n";
+  // Checkpoints carry the projection state of the requests that wrote them.
+  if (!projection_identity.empty())
+    id << "projection=" << projection_identity << '\n';
   // A drafter's context rows are part of the checkpoints.
   if (engine.has_drafter())
     id << "speculative=dflash2:"
@@ -2501,8 +2525,39 @@ std::shared_ptr<ext::TextModelRunner> CreateInkling2TextRunner(
         return nullptr;
       }
     }
-    const auto identity = BuildIdentity(options, *reader, *engine, fingerprint,
-                                        draft_fingerprint, &why);
+    std::string projection_identity;
+    if (!options.projection_vector_path.empty()) {
+      InklingProjection projection;
+      std::string warning;
+      if (!LoadInklingProjection(options.projection_vector_path,
+                                 engine->config().n_phys,
+                                 engine->config().n_embd, &projection, &why,
+                                 &warning) ||
+          !SelectInklingProjectionLayers(options.projection_layers, &projection,
+                                         &why) ||
+          !engine->SetProjection(projection, &why)) {
+        if (error)
+          *error = "inkling2: " + why;
+        return nullptr;
+      }
+      if (!warning.empty())
+        std::fprintf(stderr, "inkling2: warning: %s\n", warning.c_str());
+      projection_identity =
+          "attn-writer-v1;layers=" + std::to_string(projection.first_layer) +
+          "-" + std::to_string(projection.last_layer) +
+          ";sha256=" + InklingProjectionFingerprint(projection);
+      std::fprintf(stderr,
+                   "inkling2: runtime projection loaded: %u layers steered in "
+                   "%u-%u (off unless a request sets \"projection\": true)\n",
+                   static_cast<unsigned>(std::ranges::count_if(
+                       std::views::iota(0u, projection.num_layers),
+                       [&](std::uint32_t l) { return projection.Rank(l) > 0; })),
+                   projection.first_layer,
+                   projection.last_layer);
+    }
+    const auto identity =
+        BuildIdentity(options, *reader, *engine, fingerprint, draft_fingerprint,
+                      projection_identity, &why);
     if (identity.empty()) {
       if (error)
         *error = why;
