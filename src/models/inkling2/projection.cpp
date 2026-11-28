@@ -94,9 +94,10 @@ bool LoadInklingProjection(const std::string& path, std::uint32_t num_layers,
     const std::size_t count = tensor.ElementCount();
     if (tensor.type != core::GgmlType::kF32 || count == 0 ||
         count % hidden != 0 || count / hidden > kMaxProjectionRank)
-      return Fail(error_msg, name + " must be F32 with " +
-                                 std::to_string(hidden) + " x R elements, R <= " +
-                                 std::to_string(kMaxProjectionRank));
+      return Fail(
+          error_msg,
+          name + " must be F32 with " + std::to_string(hidden) +
+              " x R elements, R <= " + std::to_string(kMaxProjectionRank));
     const auto rank = static_cast<std::uint32_t>(count / hidden);
     std::vector<float> cols(count);
     // GGUF aligns tensor data only to general.alignment; copy before reading.
@@ -116,7 +117,8 @@ bool LoadInklingProjection(const std::string& path, std::uint32_t num_layers,
       const float* col = cols.data() + static_cast<std::size_t>(k) * hidden;
       double square_norm = 0.0;
       for (std::uint32_t i = 0; i < hidden; ++i)
-        square_norm += static_cast<double>(col[i]) * static_cast<double>(col[i]);
+        square_norm +=
+            static_cast<double>(col[i]) * static_cast<double>(col[i]);
       const double norm = std::sqrt(square_norm);
       if (norm == 0.0)
         continue;
