@@ -301,6 +301,25 @@ The baked GGUF rounds the edited BF16 writers to Q8_0, the runtime projects
 the original Q8_0 writer's output: both approximate the same real-valued
 edit, so greedy text diverges after a few tokens while the behavior matches.
 
+Teacher-forced over five fixtures (1,222 rows, full vocabulary,
+`inkling2_projection_kld`, [results](artifacts/projection-kld.json)):
+
+| Check | Result |
+| --- | --- |
+| Vector loaded, lambda 0, against no vector | Logits byte-identical on all rows |
+| On against off, four benign fixtures | Mean KL 0.0013-0.019 nats; top-1 1,158/1,167 |
+| On against off, refusal fixture | Mean KL 0.168, max 2.38; top-1 47/55 |
+| One prompt pass against token-by-token decode, steered / unsteered | Mean KL 2.0e-4 / 2.4e-4 |
+| Mixed batch (one steered, one unsteered session) against each alone | 0/2,434 rows differ |
+| Prefill 4,096 tokens, off / on | 2,341 / 2,301 tokens/s |
+| Decode after 4,096 tokens, off / on | 45.5 / 44.5 tokens/s |
+
+Served with DSpark (six prompts, 400 tokens, two runs each): acceptance
+64.1% off and 63.8% on, decode 66.7 and 64.9 tokens/s; greedy DSpark text
+equals AR on 4/4 prompts, off and on. `inkling2_projection_test` checks the
+loader and the kernel (ranks 1, 2 and 4) against a double-precision
+reference: largest relative error 1.3e-7.
+
 ## Reasoning and tool calls
 
 The prompt is the official `chat_template.jinja` (byte-identical to the one

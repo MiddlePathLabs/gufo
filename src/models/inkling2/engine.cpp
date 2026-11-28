@@ -25,8 +25,8 @@
 #include <string_view>
 
 #include "src/models/inkling2/hip/fast.hpp"
-#include "src/models/inkling2/hip/projection.hpp"
 #include "src/models/inkling2/hip/kernels.hpp"
+#include "src/models/inkling2/hip/projection.hpp"
 
 namespace gufo::models::inkling2 {
 namespace {
@@ -465,8 +465,8 @@ struct Engine::Impl {
   // are taken (kSteerGraphBit).
   static constexpr int kProjKey = 1 << 17;
   const float* ProjDir(int ip) const {
-    return d_proj_dir + static_cast<std::size_t>(ip) * kk::kProjectRankMax *
-                            kEmbd;
+    return d_proj_dir +
+           static_cast<std::size_t>(ip) * kk::kProjectRankMax * kEmbd;
   }
   /// Sets the step's per-row lambdas; returns whether any row is steered.
   bool StageProjection(const float* lambdas, int n) {

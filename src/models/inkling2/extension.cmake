@@ -152,3 +152,24 @@ if(TARGET inkling2_text_test)
   add_test(NAME inkling2.text COMMAND inkling2_text_test)
   set_tests_properties(inkling2.text PROPERTIES LABELS inkling2 SKIP_RETURN_CODE 77)
 endif()
+
+# Runtime projection: loader checks and the row kernel against a double
+# reference (GPU), and the teacher-forced divergence/speed tool (needs the
+# model and a projection GGUF; tools/inkling2/convert_projection.py).
+gufo_extension_target(
+  NAME inkling2_projection_test
+  SOURCES
+    tests/projection_test.cpp
+  LINK_LIBRARIES
+    gufo_inkling2_hip
+    hip::host
+)
+if(TARGET inkling2_projection_test)
+  add_test(NAME inkling2.projection COMMAND inkling2_projection_test)
+  set_tests_properties(inkling2.projection PROPERTIES LABELS "inkling2;gpu")
+endif()
+if(TARGET gufo_inkling2_hip AND GUFO_BUILD_TOOLS)
+  add_executable(inkling2_projection_kld EXCLUDE_FROM_ALL
+    ${PROJECT_SOURCE_DIR}/tools/inkling2/projection_kld.cpp)
+  target_link_libraries(inkling2_projection_kld PRIVATE gufo_inkling2_hip)
+endif()
