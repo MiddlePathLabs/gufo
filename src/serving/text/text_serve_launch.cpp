@@ -2,6 +2,7 @@
 
 #include <chrono>
 #include <cstdint>
+#include <exception>
 #include <iostream>
 #include <limits>
 #include <memory>
@@ -18,6 +19,7 @@
 #include "src/runtime/logging/trace.hpp"
 #include "src/runtime/mem/ledger.hpp"
 #include "src/serving/api/api_routes.hpp"
+#include "src/serving/embed/rerank_service.hpp"
 #include "src/serving/launch/provider_option_selection.hpp"
 #include "src/serving/launch/serve_launch_context.hpp"
 #include "src/serving/launch/serve_process.hpp"
@@ -367,6 +369,27 @@ std::optional<ServeResult> LaunchTextServer(ServeLaunchContext& context,
           (config.cache_disk_directory.empty() ? "off" : "enabled") +
           served_names,
       provider_uses_hip);
+  if (!config.rerank_model_path.empty()) {
+    ModelLoadLog rerank_log("rerank", config.rerank_model_path);
+    auto& rerank = context.services().rerank;
+    try {
+      rerank = std::make_shared<RerankService>(
+          RerankServiceOptions{.model_root = config.rerank_model_path});
+    } catch (const std::exception& error) {
+      std::cerr << "Error loading rerank model: " << error.what() << '\n';
+      return ServeResult{.exit_code = 1};
+    }
+    if (!rerank->ready()) {
+      std::cerr << "Error enabling rerank service: "
+                << rerank->initialization_error() << '\n';
+      return ServeResult{.exit_code = 1};
+    }
+    if (backend->serves_model(rerank->model_id())) {
+      std::cerr << "Error: rerank and LLM model names must differ\n";
+      return ServeResult{.exit_code = 2};
+    }
+    rerank_log.Complete("model=" + rerank->model_id());
+  }
   return std::nullopt;
 }
 

@@ -234,6 +234,8 @@ typedef struct GufoCliServeLlm {
   GufoCliBytes model;
   GufoCliLora lora;
   GufoCliBytes vision_model_path;
+  /* `--rerank-model`: a reranking model served beside the LLM. */
+  GufoCliBytes rerank_model_path;
   const GufoCliBytes* served_model_names;
   size_t served_model_name_count;
   GufoCliUnsigned max_context;

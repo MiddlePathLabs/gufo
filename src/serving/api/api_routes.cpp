@@ -1374,7 +1374,12 @@ std::function<HttpResponse()> MetricsEndpoint(
     const std::shared_ptr<AsrService>& asr,
     const std::shared_ptr<RerankService>& rerank) {
   if (text != nullptr)
-    return [text] { return LlamaMetrics(*text); };
+    return [text, rerank] {
+      auto response = LlamaMetrics(*text);
+      if (rerank != nullptr)
+        response.body += rerank->RenderMetrics();
+      return response;
+    };
   if (embeddings != nullptr)
     return [embeddings] { return PrometheusText(embeddings->RenderMetrics()); };
   if (asr != nullptr)

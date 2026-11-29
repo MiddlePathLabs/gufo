@@ -37,6 +37,8 @@ struct TextServeConfig {
   std::string dspark_model_path;
   std::string mtp_model_path;
   std::string vision_model_path;
+  /// `--rerank-model`: an optional reranking model served beside the LLM.
+  std::string rerank_model_path;
   std::size_t max_pending_requests = 16;
   /// Already defaulted to `max_pending_requests` when not given.
   std::size_t max_pending_requests_per_client = 16;

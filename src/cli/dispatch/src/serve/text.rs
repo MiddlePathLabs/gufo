@@ -20,6 +20,8 @@ pub struct GufoCliServeLlm {
     pub lora: GufoCliLora,
     /// `--mmproj`.
     pub vision_model_path: GufoCliBytes,
+    /// `--rerank-model`: a reranking model served beside the LLM.
+    pub rerank_model_path: GufoCliBytes,
     pub served_model_names: *const GufoCliBytes,
     pub served_model_name_count: usize,
     pub max_context: GufoCliUnsigned,
@@ -66,6 +68,7 @@ pub(crate) struct Config {
     pub model: Vec<u8>,
     pub lora: Lora,
     pub vision_model_path: Vec<u8>,
+    pub rerank_model_path: Vec<u8>,
     pub served_model_names: Vec<Vec<u8>>,
     pub max_context: Option<u64>,
     pub enable_yarn: bool,
@@ -115,6 +118,7 @@ impl Config {
             lora,
             model: bytes(&self.model),
             vision_model_path: bytes(&self.vision_model_path),
+            rerank_model_path: bytes(&self.rerank_model_path),
             served_model_names: names.as_ptr(),
             served_model_name_count: names.len(),
             max_context: unsigned(self.max_context),
@@ -162,6 +166,7 @@ pub(crate) struct Options {
     model: usize,
     lora: LoraOptions,
     mmproj: usize,
+    rerank_model: usize,
     names: usize,
     context: usize,
     enable_yarn: usize,
@@ -221,6 +226,14 @@ impl Command for Options {
             b"--mmproj",
             b"PATH",
             b"Qwen BF16 vision sidecar (auto-discovered beside model)",
+            b"Model",
+            Kind::Bytes,
+        );
+        let rerank_model = add(
+            b"",
+            b"--rerank-model",
+            b"DIR",
+            b"Run an optional reranking model inside this LLM server",
             b"Model",
             Kind::Bytes,
         );
@@ -450,6 +463,7 @@ snapshots and each disk read (default: 0 = auto, at most the disk budget and 1/8
             model,
             lora,
             mmproj,
+            rerank_model,
             names,
             context,
             enable_yarn,
@@ -504,6 +518,7 @@ impl Options {
             model: bytes(self.model),
             lora: self.lora.finish(parsed, lora),
             vision_model_path: bytes(self.mmproj),
+            rerank_model_path: bytes(self.rerank_model),
             served_model_names: names,
             max_context: parsed.unsigned(self.context),
             enable_yarn: parsed.flag(self.enable_yarn),

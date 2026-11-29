@@ -150,7 +150,7 @@ fields and limits are on the [MiniMax H3](models/minimax-h3.md) page.
 | `gufo serve tts` | `POST /v1/audio/speech`, `GET /v1/audio/voices`, WebSocket `/v1/audio/speech/stream` | [Qwen3-TTS](models/qwen3-tts.md) |
 | `gufo serve image` | `POST /v1/images/generations`, `POST /v1/images/edits`, A1111 `/sdapi/v1/txt2img` and `/sdapi/v1/img2img` | [Qwen-Image-2.1](models/qwen-image-2.1.md) |
 | `gufo serve decision` | `POST /v1/systemone` | Defined by the model |
-| `gufo serve rerank` | `POST /v1/rerank`, `/v1/reranking`, `/rerank`, `/reranking`, `/v2/rerank` | [Qwen3-Reranker 0.6B](models/qwen3-reranker-0.6b.md) |
+| `gufo serve rerank` | `POST /v1/rerank`, `/v1/reranking`, `/rerank`, `/reranking`, `/v2/rerank` | [Qwen3-Reranker 0.6B](models/qwen3-reranker-0.6b.md); [hs-rerank-1 on CPU](internal/server.md#reranking), and LLM servers also accept `--rerank-model DIR` |
 | `gufo serve audio-generation` | `POST /v1/audio/music`, `/v1/audio/sound-effects` | Experimental |
 | `gufo serve frame-postprocess` | `POST /v1/images/upscale`, `/v1/videos/upscale`, `/v1/videos/interpolate` | Experimental |
 | `gufo serve object-generation` | `POST /v1/3d/generations` | Experimental |
