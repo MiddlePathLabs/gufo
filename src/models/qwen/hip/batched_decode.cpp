@@ -850,7 +850,8 @@ QwenGpuExecutor::ForwardVerificationBatchImpl(
                              arena_.stream);
 
     projection.Apply(layer_index, models::qwen::QwenProjectionSite::kMixer,
-                     scratch.attention.output.data(), batch_size, arena_.stream);
+                     scratch.attention.output.data(), batch_size,
+                     arena_.stream);
     LaunchBatchedResidualAdd(
         scratch.decode.hidden.data(), scratch.attention.output.data(),
         scratch.decode.hidden.data(), batch_size, hidden_size, arena_.stream);

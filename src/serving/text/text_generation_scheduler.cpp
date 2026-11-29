@@ -966,9 +966,8 @@ struct TextGenerationScheduler::Impl {
       const auto ttl = request->cache_keep_ttl.count() > 0
                            ? request->cache_keep_ttl
                            : std::chrono::hours(1);
-      if (checkpoint &&
-          runner_pool->KeepHandle(request->cache_keep, *checkpoint, ttl,
-                                  &error)) {
+      if (checkpoint && runner_pool->KeepHandle(request->cache_keep,
+                                                *checkpoint, ttl, &error)) {
         request->result.cache_handle = request->cache_keep;
         request->result.cache_handle_scope =
             cache_commit.retained_reply_end ? "reply-end" : "prompt-boundary";
@@ -3043,8 +3042,8 @@ TextGenerationScheduler::CacheHandles() const {
   return impl_->runner_pool->HandleInfos();
 }
 
-std::pair<std::size_t, std::size_t>
-TextGenerationScheduler::CacheHandleBytes() const {
+std::pair<std::size_t, std::size_t> TextGenerationScheduler::CacheHandleBytes()
+    const {
   return impl_->runner_pool->HandleBytes();
 }
 

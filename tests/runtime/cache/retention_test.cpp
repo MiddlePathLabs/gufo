@@ -31,8 +31,8 @@ struct Fixture {
                    Rows stable = 0, CheckpointId source = {},
                    bool preserve = true, Identity input = {},
                    std::uint64_t conversation = 0) {
-    RetentionRequest request{tokens, {1}, input, purpose, stable, source,
-                             preserve, {}};
+    RetentionRequest request{tokens, {1},    input,    purpose,
+                             stable, source, preserve, {}};
     request.conversation = conversation;
     assert(policy.Admit(
         request, [&] { return IndexCheckpoint(ledger, tokens, {1}, input); }));
@@ -1656,10 +1656,10 @@ void DiskCaptureKeepsPrefixesWithoutDiskCopy() {
 // is capped, and its own oldest records go before a peer's only checkpoint.
 void ConversationQuotaCapsOneSession() {
   Fixture f(8, 2);
-  const auto a = f.Add({1, 2, 3}, RetentionPurpose::kContinuation, 0, {}, true,
-                       {}, 11);
-  const auto b = f.Add({1, 2, 3, 4}, RetentionPurpose::kContinuation, 0, a,
-                       true, {}, 11);
+  const auto a =
+      f.Add({1, 2, 3}, RetentionPurpose::kContinuation, 0, {}, true, {}, 11);
+  const auto b =
+      f.Add({1, 2, 3, 4}, RetentionPurpose::kContinuation, 0, a, true, {}, 11);
   const auto c = f.Add({1, 2, 3, 4, 5}, RetentionPurpose::kContinuation, 0, b,
                        true, {}, 11);
   (void)c;
@@ -1684,8 +1684,8 @@ void ConversationQuotaCapsOneSession() {
   assert(f.policy.Size() == 7);  // two of conversation 11 plus five peers
   // Unknown conversations keep the historical policy.
   for (std::size_t i = 0; i < 4; ++i)
-    f.Add({static_cast<Token>(100 + i), 100},
-          RetentionPurpose::kContinuation, 0, {}, true, {}, 0);
+    f.Add({static_cast<Token>(100 + i), 100}, RetentionPurpose::kContinuation,
+          0, {}, true, {}, 0);
   assert(f.policy.Size() == 8);
 }
 
@@ -1694,8 +1694,8 @@ void ConversationQuotaCapsOneSession() {
 // the shared prefix starts its own conversation and its own quota.
 void SharedPrefixDoesNotJoinConversation() {
   Fixture f(16, 4);
-  const auto system = f.Add({1, 2, 3}, RetentionPurpose::kContinuation, 0, {},
-                            true, {}, 31);
+  const auto system =
+      f.Add({1, 2, 3}, RetentionPurpose::kContinuation, 0, {}, true, {}, 31);
   assert(f.policy.ContinuationOf(system) == 31);
   const auto turn = f.Add({1, 2, 3, 4, 5}, RetentionPurpose::kContinuation, 0,
                           system, true, {}, 31);
@@ -1704,8 +1704,8 @@ void SharedPrefixDoesNotJoinConversation() {
   assert(f.policy.ContinuationOf(turn) == 31);
   assert(f.policy.ContinuationOf(CheckpointId{}) == 0);
   // Without a conversation number there is nothing to continue.
-  const auto direct = f.Add({9, 9}, RetentionPurpose::kContinuation, 0, {},
-                            true, {}, 0);
+  const auto direct =
+      f.Add({9, 9}, RetentionPurpose::kContinuation, 0, {}, true, {}, 0);
   assert(f.policy.ContinuationOf(direct) == 0);
 }
 
@@ -1734,7 +1734,8 @@ void ConversationQuotaSweepKeepsPeerLastCopies() {
     assert(f.Cached(oldest) == 0);
     for (Token peer = 1; peer <= 8; ++peer) {
       const std::vector<Token> tokens{peer, 77};
-      f.Add(tokens, RetentionPurpose::kContinuation, 0, {}, true, {}, 100 + peer);
+      f.Add(tokens, RetentionPurpose::kContinuation, 0, {}, true, {},
+            100 + peer);
     }
     assert(f.policy.Size() == quota + 8);
     add_long();
@@ -1831,12 +1832,14 @@ void PinnedExactBoundaryIsNotReplaced() {
   const auto id = f.Add(tokens);
   assert(f.policy.Pin(id));
   RetentionRequest same{tokens, {1}, {}};
-  assert(!f.policy.Admit(same, [&] { return IndexCheckpoint(f.ledger, tokens); }));
+  assert(
+      !f.policy.Admit(same, [&] { return IndexCheckpoint(f.ledger, tokens); }));
   assert(f.policy.Size() == 1);
   assert(f.Cached(tokens) == 3);
   assert(f.policy.IsPinned(id));
   f.policy.Unpin(id);
-  assert(f.policy.Admit(same, [&] { return IndexCheckpoint(f.ledger, tokens); }));
+  assert(
+      f.policy.Admit(same, [&] { return IndexCheckpoint(f.ledger, tokens); }));
   assert(f.policy.Size() == 1);
 }
 

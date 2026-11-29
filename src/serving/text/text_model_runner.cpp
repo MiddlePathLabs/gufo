@@ -1051,8 +1051,8 @@ TextRunnerPool::Request::PreviewFirstToken() {
       dynamic_cast<TextRunnerState&>(impl_->lease->state()), sampler);
 }
 
-std::optional<cache::CheckpointId>
-TextRunnerPool::Request::RetainedCheckpoint() const {
+std::optional<cache::CheckpointId> TextRunnerPool::Request::RetainedCheckpoint()
+    const {
   return impl_ ? impl_->lease->RetainedCheckpoint() : std::nullopt;
 }
 
@@ -1736,8 +1736,8 @@ TextRunnerPool::Request::CommitMetrics TextRunnerPool::Request::Commit(
   return metrics;
 }
 
-TextRunnerPool::Request::CommitMetrics
-TextRunnerPool::Request::Cancel(bool wait_frontier) noexcept {
+TextRunnerPool::Request::CommitMetrics TextRunnerPool::Request::Cancel(
+    bool wait_frontier) noexcept {
   if (!*this)
     return {};
   try {

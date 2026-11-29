@@ -108,8 +108,9 @@ RetentionPolicy::RetentionPolicy(ResourceLedger& ledger, PrefixIndex& index,
     : ledger_(ledger), index_(index), sink_(sink), limit_(limit) {
   if (!limit || limit > kRecordLimit)
     throw std::invalid_argument("invalid retention record limit");
-  conversation_quota_ =
-      conversation_quota ? conversation_quota : std::max<std::size_t>(1, limit / 8);
+  conversation_quota_ = conversation_quota
+                            ? conversation_quota
+                            : std::max<std::size_t>(1, limit / 8);
   if (conversation_quota_ > limit)
     throw std::invalid_argument("invalid retention conversation quota");
   metadata_ =
@@ -707,8 +708,7 @@ std::size_t RetentionPolicy::Victim(const RetentionRequest& r,
         const auto count = ConversationCount(conversation);
         const bool over =
             count > conversation_quota_ ||
-            (conversation == r.conversation &&
-             count >= conversation_quota_);
+            (conversation == r.conversation && count >= conversation_quota_);
         if (over &&
             (crowded == limit_ || record_order(i) < record_order(crowded)))
           crowded = i;
@@ -976,8 +976,8 @@ bool RetentionPolicy::Admit(const RetentionRequest& r, const Capture& capture) {
           std::size_t victim = limit_;
           for (std::size_t i = 0; i < limit_; ++i) {
             if (i == target || !records_[i].checkpoint ||
-                conversations_[i] != conversation ||
-                pins_[i] != 0 || Persisting(i) ||
+                conversations_[i] != conversation || pins_[i] != 0 ||
+                Persisting(i) ||
                 std::ranges::find(r.protected_checkpoints,
                                   records_[i].checkpoint->Id()) !=
                     r.protected_checkpoints.end())
@@ -988,8 +988,7 @@ bool RetentionPolicy::Admit(const RetentionRequest& r, const Capture& capture) {
           }
           if (victim == limit_)
             break;
-          Erase(victim, RetentionReason::kRecordCapacity,
-                Priority(victim, &r));
+          Erase(victim, RetentionReason::kRecordCapacity, Priority(victim, &r));
         }
       }
       Emit(RetentionAction::kAdmitted, RetentionReason::kCaptured,

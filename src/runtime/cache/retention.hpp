@@ -203,7 +203,9 @@ public:
   [[nodiscard]] std::size_t PinnedPayloadBytes() const;
   /// Token boundary of a retained checkpoint, for handle listings.
   [[nodiscard]] Rows BoundaryOf(CheckpointId) const;
-  [[nodiscard]] bool Contains(CheckpointId id) const { return Find(id) != limit_; }
+  [[nodiscard]] bool Contains(CheckpointId id) const {
+    return Find(id) != limit_;
+  }
   [[nodiscard]] std::size_t ConversationQuota() const noexcept {
     return conversation_quota_;
   }

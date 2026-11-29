@@ -183,7 +183,8 @@ public:
   [[nodiscard]] std::optional<TextGenerationBackend::SharedState>
   SharedStateSnapshot() const;
   /// Named cache handles and the bytes they pin.
-  [[nodiscard]] std::vector<ComponentTextCache::HandleInfo> CacheHandles() const;
+  [[nodiscard]] std::vector<ComponentTextCache::HandleInfo> CacheHandles()
+      const;
   [[nodiscard]] std::pair<std::size_t, std::size_t> CacheHandleBytes() const;
   /// Releases one named handle. False when the name was not live.
   bool ReleaseCacheHandle(std::string_view name);

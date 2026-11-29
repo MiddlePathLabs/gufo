@@ -306,10 +306,10 @@ public:
       cache::CheckpointHandles::kDefaultCapacity;
   static constexpr std::chrono::seconds kHandleDefaultTtl =
       cache::CheckpointHandles::kDefaultTtl;
-  [[nodiscard]] bool KeepHandle(std::string_view name,
-                                cache::CheckpointId checkpoint,
-                                std::chrono::milliseconds ttl = kHandleDefaultTtl,
-                                std::string* error = nullptr);
+  [[nodiscard]] bool KeepHandle(
+      std::string_view name, cache::CheckpointId checkpoint,
+      std::chrono::milliseconds ttl = kHandleDefaultTtl,
+      std::string* error = nullptr);
   [[nodiscard]] std::optional<cache::CheckpointId> ResolveHandle(
       std::string_view name);
   bool DropHandle(std::string_view name);

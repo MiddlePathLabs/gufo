@@ -293,7 +293,8 @@ template<std::uint32_t kHidden = 2560, std::uint32_t kRank = 320>
 void CheckFusedDecodeMixer(std::uint32_t tokens, bool with_inject,
                            float input_scale = 1.0F,
                            MixerReference reference = MixerReference::Scalar,
-                           bool with_moe = false) {
+                           bool with_moe = false,
+                           bool with_projection = false) {
   constexpr std::size_t kDim = std::size_t{kStreams} * kHidden;
   constexpr float kEps = 1e-6F;
   const std::uint32_t parts = q::HcInjectParts(kHidden);
@@ -391,6 +392,29 @@ void CheckFusedDecodeMixer(std::uint32_t tokens, bool with_inject,
       CheckHip(hipMemset(d_moe_out.get(), poison, d_moe_out.bytes()), "poison");
   };
   const float* w_inject = with_inject ? d_inject_w.get() : nullptr;
+  // Exercise projection and the upstream fused MoE epilogue together,
+  // including unsteered rows in a mixed-session batch.
+  HipBuffer<float> d_direction(kHidden);
+  HipBuffer<std::uint32_t> d_enabled(tokens);
+  q::ProjectionArgs projection;
+  if (with_projection) {
+    auto direction = MakeValues(kHidden, 0xD1EC710U, 1.0F);
+    float norm = 0.0F;
+    for (float v : direction)
+      norm += v * v;
+    for (float& v : direction)
+      v /= std::sqrt(norm);
+    Upload(&d_direction, direction);
+    std::vector<std::uint32_t> enabled(tokens);
+    for (std::uint32_t t = 0; t < tokens; ++t)
+      enabled[t] = t % 2 == 0;
+    CheckHip(hipMemcpy(d_enabled.get(), enabled.data(), d_enabled.bytes(),
+                       hipMemcpyHostToDevice),
+             "projection enables");
+    projection.dir = d_direction.get();
+    projection.enable_rows = d_enabled.get();
+    projection.scale = 0.75F;
+  }
   Outputs ref(tokens, lo_cols), out(tokens, lo_cols);
   reset(&ref, 0x5A);
   if (reference == MixerReference::Batch) {
@@ -398,9 +422,9 @@ void CheckFusedDecodeMixer(std::uint32_t tokens, bool with_inject,
     // HcCombineQ8_1/SiluScaleQ8_1 sequence used by the original fused test.
     q::HcCombine(ref.res.get(), d_block_out.get(), d_inject.get(), parts,
                  d_gamma.get(), ref.xn.get(), tokens, kHidden, kStreams, kEps,
-                 nullptr, true);
+                 nullptr, true, projection);
     if (qwen4exp_mmq_quantize_q8_1(ref.xn.get(), ref.xn_q8.get(), tokens, kDim,
-                                   nullptr) != 0 ||
+                              nullptr) != 0 ||
         qwen4exp_mmq_q8_0_dense_vec_preq(
             d_down.get(), nullptr, ref.xn_q8.get(), ref.lo.get(), kRank,
             static_cast<int>(tokens), kDim, nullptr) != 0)
@@ -423,7 +447,8 @@ void CheckFusedDecodeMixer(std::uint32_t tokens, bool with_inject,
   } else {
     if (!q::HcCombineQ8_1(ref.res.get(), d_block_out.get(), d_inject.get(),
                           parts, d_gamma.get(), ref.xn.get(), ref.xn_q8.get(),
-                          tokens, kHidden, kStreams, kEps, nullptr) ||
+                          tokens, kHidden, kStreams, kEps, nullptr,
+                          projection) ||
         qwen4exp_mmq_q8_0_dense_vec_preq(
             d_down.get(), nullptr, ref.xn_q8.get(), ref.lo.get(), kRank,
             static_cast<int>(tokens), kDim, nullptr) != 0 ||
@@ -440,27 +465,28 @@ void CheckFusedDecodeMixer(std::uint32_t tokens, bool with_inject,
   }
   CheckHip(hipDeviceSynchronize(), "decode mixer reference");
 
-  const q::HcFusedMix mix{d_down.get(),
-                          d_up.get(),
-                          out.res.get(),
-                          d_block_out.get(),
-                          d_inject.get(),
-                          parts,
-                          d_gamma.get(),
-                          out.xn.get(),
-                          out.xn_q8.get(),
-                          out.lo.get(),
-                          out.lo_q8.get(),
-                          lo_cols,
-                          w_inject,
-                          out.mixed.get(),
-                          out.mixed_q8.get(),
-                          with_inject ? out.inject.get() : nullptr,
-                          kHidden,
-                          kStreams,
-                          kRank,
-                          kEps,
-                          1.0F / kStreams};
+  q::HcFusedMix mix{d_down.get(),
+                    d_up.get(),
+                    out.res.get(),
+                    d_block_out.get(),
+                    d_inject.get(),
+                    parts,
+                    d_gamma.get(),
+                    out.xn.get(),
+                    out.xn_q8.get(),
+                    out.lo.get(),
+                    out.lo_q8.get(),
+                    lo_cols,
+                    w_inject,
+                    out.mixed.get(),
+                    out.mixed_q8.get(),
+                    with_inject ? out.inject.get() : nullptr,
+                    kHidden,
+                    kStreams,
+                    kRank,
+                    kEps,
+                    1.0F / kStreams};
+  mix.proj = projection;
   q::HcFusedMix moe_mix = mix;
   if (with_moe) {
     moe_mix.block_out = d_moe_out.get();
@@ -647,6 +673,8 @@ int main() {
       for (float scale : {0.0001F, 1.0F, 10000.0F})
         CheckFusedDecodeMixer(n, n % 2 == 1, scale, MixerReference::Scalar,
                               true);
+    for (std::uint32_t n : {1U, 5U, 8U})
+      CheckFusedDecodeMixer(n, true, 1.0F, MixerReference::Scalar, true, true);
     // Target-batch routing changes must also match the separately launched
     // CombineBatch/HcMixBatch arithmetic, with small unsaturated inputs.
     for (std::uint32_t n = 1; n <= 8; ++n)
