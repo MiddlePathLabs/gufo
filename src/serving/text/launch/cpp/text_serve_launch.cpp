@@ -2,18 +2,23 @@
 // model, answers on the port meanwhile and runs a TP=2 rank.
 #include "src/serving/text/launch/cpp/text_serve_launch.hpp"
 
+#include <gufo/embed.h>
 #include <gufo/text_launch.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <exception>
 #include <filesystem>
+#include <iostream>
 #include <memory>
 #include <optional>
 #include <sstream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "gufo/ext/options.hpp"
@@ -23,6 +28,8 @@
 #include "src/runtime/logging/logging.hpp"
 #include "src/runtime/logging/trace.hpp"
 #include "src/runtime/mem/ledger.hpp"
+#include "src/serving/api/model_service_host.hpp"
+#include "src/serving/embed/cpp/embed_runner.hpp"
 #include "src/serving/launch/loading_responder.hpp"
 #include "src/serving/launch/provider_option_selection.hpp"
 #include "src/serving/launch/serve_host/cpp/serve_host.hpp"
@@ -103,6 +110,8 @@ private:
   bool Load(const ext::ParsedOptions& provider_options, std::string* text);
   bool Pair();
   void SetDefaults(const GufoTextReasoning& reasoning);
+  /// `--rerank-model`: nullopt when it loaded or was not asked for.
+  std::optional<ServeResult> LoadReranker();
   [[nodiscard]] TextModel& backend() { return *context_.services().backend; }
 
   ServeLaunchContext& context_;
@@ -392,6 +401,68 @@ void TextLaunch::SetDefaults(const GufoTextReasoning& reasoning) {
   Logger::Info("sampling", line.str());
 }
 
+/// The service of `--rerank-model`, released as a Rust launch releases its own.
+struct RerankOwner {
+  explicit RerankOwner(GufoEmbedService* service) : service(service) {
+    launch.context = this;
+    launch.release = [](void* context) noexcept {
+      delete static_cast<RerankOwner*>(context);
+    };
+  }
+  RerankOwner(const RerankOwner&) = delete;
+  RerankOwner& operator=(const RerankOwner&) = delete;
+  ~RerankOwner() { gufo_embed_service_free(service); }
+
+  GufoServeLaunch launch{};
+  GufoEmbedService* service;
+};
+
+std::optional<ServeResult> TextLaunch::LoadReranker() {
+  if (config_.rerank_model_path.empty())
+    return std::nullopt;
+  ModelLoadLog log("rerank", config_.rerank_model_path);
+  std::shared_ptr<ext::RerankRunner> runner;
+  std::string error;
+  try {
+    runner =
+        OpenRerankRunner({.model_root = config_.rerank_model_path}, &error);
+  } catch (const std::exception& exception) {
+    error = exception.what();
+  }
+  if (runner == nullptr) {
+    std::cerr << "Error loading rerank model: " << error << '\n';
+    return ServeResult{.exit_code = 1};
+  }
+  const std::string runner_name(runner->ModelId());
+  const GufoEmbedServiceOptions options{
+      .capability = GUFO_EMBED_RERANK,
+      .runner_name = ServeBytes(runner_name),
+      .model = ServeBytes(config_.rerank_model_path),
+  };
+  auto* service = gufo_embed_service_new(&options);
+  if (service == nullptr)
+    throw std::runtime_error("the rerank service failed to start");
+  auto* owner = new RerankOwner(service);
+  OwnedModel model;
+  model.service.reset(&owner->launch);
+  model.rerank = RerankHost(runner.get(), "extension");
+  model.rerank.service = service;
+  model.runner = std::move(runner);
+  ServeSink name;
+  name.Check(gufo_embed_service_text(service, GUFO_EMBED_TEXT_MODEL_ID,
+                                     ServeSink::Write, &name));
+  const std::string& id = name.items.at(0);
+  if (id == backend().model_id() ||
+      std::ranges::find(config_.served_model_names, id) !=
+          config_.served_model_names.end()) {
+    std::cerr << "Error: rerank and LLM model names must differ\n";
+    return ServeResult{.exit_code = 2};
+  }
+  log.Complete("model=" + id);
+  context_.services().model = std::move(model);
+  return std::nullopt;
+}
+
 std::optional<ServeResult> TextLaunch::Run() {
   speculative_backend_ = config_.speculative_backend;
   if (speculative_backend_.empty()) {
@@ -462,7 +533,7 @@ std::optional<ServeResult> TextLaunch::Run() {
   if (!gufo_text_launch(&serve, &text, &options, &exit_code))
     return serve_host_.Stopped(exit_code);
   serve_host_.Rethrow();
-  return std::nullopt;
+  return LoadReranker();
 }
 
 }  // namespace

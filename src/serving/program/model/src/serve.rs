@@ -110,6 +110,8 @@ pub struct GufoCliServeLlm {
     pub lora: GufoCliLora,
     /// `--mmproj`.
     pub vision_model_path: GufoCliBytes,
+    /// `--rerank-model`: a reranking model served beside the LLM.
+    pub rerank_model_path: GufoCliBytes,
     pub served_model_names: *const GufoCliBytes,
     pub served_model_name_count: usize,
     pub max_context: GufoCliUnsigned,

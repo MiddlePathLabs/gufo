@@ -248,10 +248,16 @@ impl Host {
         Ok(id.map(<[u8]>::to_vec))
     }
 
-    /// The metrics of the text model, or else of another model that has some.
+    /// The metrics of the text model and its reranker, or else of another model
+    /// that has some.
     pub fn metrics(&self) -> Result<Vec<u8>, Raised> {
         if let Some(text) = self.text() {
-            return Ok(crate::llama::metrics_text(text)?.into_bytes());
+            let mut text = crate::llama::metrics_text(text)?.into_bytes();
+            // The reranker that `--rerank-model` serves beside the text model.
+            if let Some(model) = self.rerank() {
+                text.extend_from_slice(model.service.render_metrics().as_bytes());
+            }
+            return Ok(text);
         }
         let other = self.table.metrics.is_none().then(|| self.rerank()).flatten();
         if let Some(model) = self.embeddings().or(other) {

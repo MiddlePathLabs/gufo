@@ -60,7 +60,7 @@ behind [llama-swap](#llama-swap):
 | --- | --- | --- |
 | `gufo serve llm` | `POST /v1/chat/completions`, `/v1/responses`, `/v1/messages`, `/v1/completions`, `/completion`, token counts, `/tokenize`, `/apply-template`, `/lora-adapters` | [Text API](text.md) |
 | `gufo serve embedding` | `POST /v1/embeddings`, `/embeddings` | [Embeddings](retrieval.md#embeddings) |
-| `gufo serve rerank` | `POST /v1/rerank`, `/v1/reranking`, `/rerank`, `/reranking`, `/v2/rerank` | [Reranking](retrieval.md#reranking) |
+| `gufo serve rerank` | `POST /v1/rerank`, `/v1/reranking`, `/rerank`, `/reranking`, `/v2/rerank` | [Reranking](retrieval.md#reranking); [hs-rerank-1 on CPU](../internal/server.md#reranking), and LLM servers also accept `--rerank-model DIR` |
 | `gufo serve asr` | `POST /v1/audio/transcriptions`, WebSocket `/v1/realtime`, `GET /voice` | [Transcription](audio.md#transcription) |
 | `gufo serve tts` | `POST /v1/audio/speech`, `GET /v1/audio/voices`, WebSocket `/v1/audio/speech/stream` | [Speech synthesis](audio.md#speech-synthesis) |
 | `gufo serve image` | `POST /v1/images/generations`, `/v1/images/edits`, Automatic1111 `/sdapi/v1/*` | [Images](media.md#images) |
