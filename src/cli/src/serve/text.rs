@@ -18,6 +18,9 @@ pub(crate) struct Config {
     /// Qwen BF16 vision sidecar (auto-discovered beside model)
     #[arg(long = "mmproj", value_name = "PATH", value_parser = path(), help_heading = "Model")]
     pub vision_model_path: Option<Bytes>,
+    /// Run an optional reranking model inside this LLM server
+    #[arg(long = "rerank-model", value_name = "DIR", value_parser = path(), help_heading = "Model")]
+    pub rerank_model_path: Option<Bytes>,
     /// Model identifier exposed by the OpenAI API (repeatable; the first is primary)
     #[arg(long = "served-model-name", value_name = "ID", value_parser = text())]
     #[arg(help_heading = "Model")]
@@ -215,6 +218,7 @@ impl Config {
             lora,
             model: bytes(&self.model),
             vision_model_path: bytes(&self.vision_model_path),
+            rerank_model_path: bytes(&self.rerank_model_path),
             served_model_names: names.as_ptr(),
             served_model_name_count: names.len(),
             max_context: unsigned(self.max_context.map(u64::from)),
