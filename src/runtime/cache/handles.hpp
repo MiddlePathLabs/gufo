@@ -56,13 +56,13 @@ public:
   bool Drop(std::string_view name, std::vector<Removed>* removed = nullptr,
             Clock::time_point now = Clock::now());
   // Drops every expired handle.
-  void Expire(std::vector<Removed>* removed, Clock::time_point now = Clock::now());
+  void Expire(std::vector<Removed>* removed,
+              Clock::time_point now = Clock::now());
   /// Does not expire: use List or Resolve when pins must be released.
   [[nodiscard]] std::size_t Size() const noexcept { return entries_.size(); }
   [[nodiscard]] std::size_t Capacity() const noexcept { return capacity_; }
-  [[nodiscard]] std::vector<Entry> List(
-      std::vector<Removed>* removed = nullptr,
-      Clock::time_point now = Clock::now());
+  [[nodiscard]] std::vector<Entry> List(std::vector<Removed>* removed = nullptr,
+                                        Clock::time_point now = Clock::now());
   [[nodiscard]] static bool ValidName(std::string_view name) {
     return !name.empty() && name.size() <= kMaxNameBytes &&
            std::ranges::none_of(name, [](char c) {

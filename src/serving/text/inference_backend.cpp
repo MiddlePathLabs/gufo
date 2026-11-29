@@ -741,9 +741,9 @@ InferenceBackend::Result InferenceBackend::chat(
       effective_sampling, is_cancelled, on_token, request.client_id,
       std::move(prompt->context), request.cache_prompt,
       prompt->cache_prefix_tokens, request.stop_sequences, initial,
-      request.cache_persist, effective_request.projection.value_or(false),
-      true, effective_request.cache_keep,
-      effective_request.cache_keep_ttl, effective_request.cache_from);
+      request.cache_persist, effective_request.projection.value_or(false), true,
+      effective_request.cache_keep, effective_request.cache_keep_ttl,
+      effective_request.cache_from);
 #else
   (void)request;
   (void)max_tokens;

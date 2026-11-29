@@ -2601,10 +2601,10 @@ bool ComponentTextCache::KeepHandle(std::string_view name,
   const auto others = pinned - std::min(pinned, already);
   const auto limit = impl_->handle_budget;
   if (others + checkpoint_bytes > limit)
-    return fail("handle byte budget exceeded: pinned=" +
-                std::to_string(others) + " checkpoint=" +
-                std::to_string(checkpoint_bytes) + " budget=" +
-                std::to_string(limit));
+    return fail(
+        "handle byte budget exceeded: pinned=" + std::to_string(others) +
+        " checkpoint=" + std::to_string(checkpoint_bytes) +
+        " budget=" + std::to_string(limit));
   if (!impl_->handles.Keep(name, checkpoint, ttl, &removed))
     return fail("handle registry refused the name");
   // Unpin before pinning: a replaced handle may name the same checkpoint.
@@ -2683,7 +2683,8 @@ std::unique_ptr<ComponentTextCache::Lease> ComponentTextCache::Acquire(
     std::shared_ptr<const TextPromptContext> context, bool reuse,
     std::size_t stable, bool stop_at_eos, bool persist,
     std::size_t state_tokens, mem::StateReservation* reservation,
-    const RestoreRunner& run_copies, std::uint64_t waited_checkpoint, bool projection, std::string_view from_handle) {
+    const RestoreRunner& run_copies, std::uint64_t waited_checkpoint,
+    bool projection, std::string_view from_handle) {
   if (cancelled && cancelled())
     return {};
   // Restore copies go beside decoders only on streams decode cannot hold
@@ -3395,8 +3396,8 @@ std::unique_ptr<ComponentTextCache::Lease> ComponentTextCache::Acquire(
         const std::lock_guard lock(impl_->mutex);
         preferred_tokens = impl_->retention.BoundaryOf(*preferred_id);
       }
-      Logger::Info(
-          "cache", "schema=component-cache-v1 event=cache_from name=" +
+      Logger::Info("cache",
+                   "schema=component-cache-v1 event=cache_from name=" +
                        std::string(from_handle) +
                        " status=" + std::string(from_status) +
                        " selected_tokens=" + std::to_string(request.cached) +

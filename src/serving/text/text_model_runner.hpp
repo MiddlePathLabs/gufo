@@ -102,8 +102,7 @@ public:
         const;
     [[nodiscard]] std::size_t prompt_tokens() const noexcept;
     /// Deepest checkpoint this request retained in RAM, if any.
-    [[nodiscard]] std::optional<cache::CheckpointId> RetainedCheckpoint()
-        const;
+    [[nodiscard]] std::optional<cache::CheckpointId> RetainedCheckpoint() const;
     /// True when RetainedCheckpoint() covers the reply's generated tokens.
     [[nodiscard]] bool RetainedReplyEnd() const;
     [[nodiscard]] bool prefill_complete() const noexcept;
@@ -243,7 +242,8 @@ public:
       bool reuse_prompt = true, std::size_t cache_prefix_tokens = 0,
       bool stop_at_eos = true, bool persist = true,
       StateTicket* state = nullptr, const RestoreCopyRunner& run_copies = {},
-      std::uint64_t waited_checkpoint = 0, bool projection = false, std::string_view from_handle = {});
+      std::uint64_t waited_checkpoint = 0, bool projection = false,
+      std::string_view from_handle = {});
 
   /// Whether sessions share their demand-mapped state (#715): more sessions
   /// are configured at full context than fit at once. Each request then

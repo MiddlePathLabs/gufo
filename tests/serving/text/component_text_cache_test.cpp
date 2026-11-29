@@ -938,20 +938,20 @@ void HandlesPinRetainedCheckpoints() {
   const auto checkpoint = lease->RetainedCheckpoint();
   assert(checkpoint.has_value());
   std::string error;
-  assert(cache.KeepHandle("agent-a", *checkpoint, std::chrono::hours(1),
-                          &error));
+  assert(
+      cache.KeepHandle("agent-a", *checkpoint, std::chrono::hours(1), &error));
   assert(cache.ResolveHandle("agent-a") == checkpoint);
   assert(!cache.KeepHandle("agent-b", {0}, std::chrono::hours(1), &error));
   (void)lease->Commit({}, {}, prompt);
   // A from handle prefers that checkpoint over a deeper one and still
   // restores the exact prefix.
   auto reused = cache.Acquire(prompt, {}, {}, true, 0, true, true, 0, nullptr,
-                              {}, false, "agent-a");
+                              {}, 0, false, "agent-a");
   assert(reused->cache_hit() && reused->cached_tokens() == prompt.size());
   assert(cache.DropHandle("agent-a"));
   assert(!cache.ResolveHandle("agent-a"));
-  assert(cache.KeepHandle("short", *checkpoint,
-                          std::chrono::milliseconds(1), &error));
+  assert(cache.KeepHandle("short", *checkpoint, std::chrono::milliseconds(1),
+                          &error));
   std::this_thread::sleep_for(std::chrono::milliseconds(2));
   assert(!cache.ResolveHandle("short"));
   // The expired name released its pin; nothing remains pinned.
@@ -1038,22 +1038,22 @@ void CacheFromReportsOutcome() {
     const auto checkpoint = lease->RetainedCheckpoint();
     assert(checkpoint.has_value());
     std::string error;
-    assert(cache.KeepHandle("base", *checkpoint, std::chrono::hours(1),
-                            &error));
+    assert(
+        cache.KeepHandle("base", *checkpoint, std::chrono::hours(1), &error));
     (void)lease->Commit({}, {}, prompt);
   }
   auto used = cache.Acquire(prompt, {}, {}, true, 0, true, true, 0, nullptr, {},
-                            false, "base");
+                            0, false, "base");
   assert(used->cache_hit());
   assert(used->lookup().cache_from_status == "used");
   used->Invalidate();
   const std::vector<TextRunnerToken> other{1, 2, 9};
   auto diverged = cache.Acquire(other, {}, {}, true, 0, true, true, 0, nullptr,
-                                {}, false, "base");
+                                {}, 0, false, "base");
   assert(diverged->lookup().cache_from_status == "not_prefix");
   diverged->Invalidate();
   auto missing = cache.Acquire(prompt, {}, {}, true, 0, true, true, 0, nullptr,
-                               {}, false, "absent");
+                               {}, 0, false, "absent");
   assert(missing->lookup().cache_from_status == "missing");
   missing->Invalidate();
 }
