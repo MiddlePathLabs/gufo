@@ -32,8 +32,8 @@
 #include "src/models/qwen38_flash_next/kernels/rocm/kernels.hpp"
 #include "src/models/qwen38_flash_next/mtp_sampling.hpp"
 #include "src/models/qwen38_flash_next/ngram.hpp"
-#include "src/models/qwen38_flash_next/stages.hpp"
 #include "src/models/qwen38_flash_next/projection.hpp"
+#include "src/models/qwen38_flash_next/stages.hpp"
 
 namespace gufo::models::qwen38_flash_next::rocm {
 class Executor;

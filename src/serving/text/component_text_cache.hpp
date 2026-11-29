@@ -173,8 +173,8 @@ public:
       std::shared_ptr<const TextPromptContext>, bool, std::size_t, bool,
       bool persist = true, std::size_t state_tokens = 0,
       mem::StateReservation* reservation = nullptr,
-      const RestoreRunner& run_copies = {},
-      std::uint64_t waited_checkpoint = 0, bool projection = false, std::string_view from_handle = {});
+      const RestoreRunner& run_copies = {}, std::uint64_t waited_checkpoint = 0,
+      bool projection = false, std::string_view from_handle = {});
   // Whether sessions share their demand-mapped state (#715).
   [[nodiscard]] bool shared_state() const noexcept;
   // Whether restores copy where decode work cannot hold them up, and so may
@@ -269,10 +269,10 @@ public:
       cache::CheckpointHandles::kDefaultCapacity;
   static constexpr std::chrono::seconds kHandleDefaultTtl =
       cache::CheckpointHandles::kDefaultTtl;
-  [[nodiscard]] bool KeepHandle(std::string_view name,
-                                cache::CheckpointId checkpoint,
-                                std::chrono::milliseconds ttl = kHandleDefaultTtl,
-                                std::string* error = nullptr);
+  [[nodiscard]] bool KeepHandle(
+      std::string_view name, cache::CheckpointId checkpoint,
+      std::chrono::milliseconds ttl = kHandleDefaultTtl,
+      std::string* error = nullptr);
   [[nodiscard]] std::optional<cache::CheckpointId> ResolveHandle(
       std::string_view name);
   bool DropHandle(std::string_view name);

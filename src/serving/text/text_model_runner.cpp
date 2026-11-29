@@ -1045,8 +1045,8 @@ TextRunnerPool::Request::PreviewFirstToken() {
       dynamic_cast<TextRunnerState&>(impl_->lease->state()), sampler);
 }
 
-std::optional<cache::CheckpointId>
-TextRunnerPool::Request::RetainedCheckpoint() const {
+std::optional<cache::CheckpointId> TextRunnerPool::Request::RetainedCheckpoint()
+    const {
   return impl_ ? impl_->lease->RetainedCheckpoint() : std::nullopt;
 }
 
@@ -1716,8 +1716,8 @@ TextRunnerPool::Request::CommitMetrics TextRunnerPool::Request::Commit(
   return metrics;
 }
 
-TextRunnerPool::Request::CommitMetrics
-TextRunnerPool::Request::Cancel(bool wait_frontier) noexcept {
+TextRunnerPool::Request::CommitMetrics TextRunnerPool::Request::Cancel(
+    bool wait_frontier) noexcept {
   if (!*this)
     return {};
   try {
@@ -2030,7 +2030,8 @@ TextRunnerPool::Request TextRunnerPool::Acquire(
     std::shared_ptr<const TextPromptContext> context, bool reuse_prompt,
     std::size_t cache_prefix_tokens, bool stop_at_eos, bool persist,
     StateTicket* state, const RestoreCopyRunner& run_copies,
-    std::uint64_t waited_checkpoint, bool projection, std::string_view from_handle) {
+    std::uint64_t waited_checkpoint, bool projection,
+    std::string_view from_handle) {
   sampling_config.Validate();
   if (prompt.empty()) {
     throw std::invalid_argument("text runner prompt must not be empty");
@@ -2051,7 +2052,8 @@ TextRunnerPool::Request TextRunnerPool::Acquire(
     auto lease = impl_->component_cache->Acquire(
         prompt, is_cancelled, context, reuse_prompt, cache_prefix_tokens,
         stop_at_eos, persist, state ? state->tokens : 0,
-        state ? &state->reservation : nullptr, run_copies, waited_checkpoint, projection, from_handle);
+        state ? &state->reservation : nullptr, run_copies, waited_checkpoint,
+        projection, from_handle);
     if (!lease)
       return {};
     Request request(std::make_unique<Request::Impl>(
