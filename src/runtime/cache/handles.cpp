@@ -33,8 +33,8 @@ bool CheckpointHandles::Keep(std::string_view name, CheckpointId checkpoint,
     return true;
   });
   if (entries_.size() == capacity_) {
-    const auto victim = std::ranges::min_element(
-        entries_, {}, [](const Entry& entry) {
+    const auto victim =
+        std::ranges::min_element(entries_, {}, [](const Entry& entry) {
           return std::pair(entry.expires, entry.sequence);
         });
     AddRemoved(removed, {victim->name, victim->checkpoint, false});
@@ -49,8 +49,9 @@ std::optional<CheckpointId> CheckpointHandles::Resolve(
     Clock::time_point now) {
   Expire(removed, now);
   const auto found = std::ranges::find(entries_, name, &Entry::name);
-  return found == entries_.end() ? std::nullopt
-                                 : std::optional<CheckpointId>(found->checkpoint);
+  return found == entries_.end()
+             ? std::nullopt
+             : std::optional<CheckpointId>(found->checkpoint);
 }
 
 bool CheckpointHandles::Drop(std::string_view name,

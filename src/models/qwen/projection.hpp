@@ -60,13 +60,10 @@ struct QwenProjection {
 /// tensors are ignored with a warning; non-finite values, a wrong element
 /// count or type, or a file with no usable tensor fail the load. A
 /// `projection.model_hint` that differs from `expected_hint` warns.
-[[nodiscard]] bool LoadQwenProjection(const std::string& path,
-                                      std::uint32_t num_layers,
-                                      std::uint32_t hidden,
-                                      std::string_view expected_hint,
-                                      QwenProjection* out,
-                                      std::string* error_msg,
-                                      std::string* warning = nullptr);
+[[nodiscard]] bool LoadQwenProjection(
+    const std::string& path, std::uint32_t num_layers, std::uint32_t hidden,
+    std::string_view expected_hint, QwenProjection* out, std::string* error_msg,
+    std::string* warning = nullptr);
 
 /// Restricts a loaded projection to the inclusive layer range `spec`
 /// ("LO-HI", 0 <= LO <= HI <= num_layers - 1). An empty spec keeps every

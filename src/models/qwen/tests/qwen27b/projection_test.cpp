@@ -1,5 +1,7 @@
 // Qwen3.8-27B runtime projection: the direction-file loader and, on a GPU
 // build, the row projection kernel against a double-precision reference.
+#include "src/models/qwen/projection.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -10,8 +12,6 @@
 #include <random>
 #include <string>
 #include <vector>
-
-#include "src/models/qwen/projection.hpp"
 
 #if defined(ENGINE_ENABLE_HIP)
 #include <hip/hip_runtime.h>
@@ -35,8 +35,12 @@ void Check(bool ok, const std::string& what) {
 void Put(std::string* out, const void* data, std::size_t bytes) {
   out->append(static_cast<const char*>(data), bytes);
 }
-void PutU32(std::string* out, std::uint32_t v) { Put(out, &v, 4); }
-void PutU64(std::string* out, std::uint64_t v) { Put(out, &v, 8); }
+void PutU32(std::string* out, std::uint32_t v) {
+  Put(out, &v, 4);
+}
+void PutU64(std::string* out, std::uint64_t v) {
+  Put(out, &v, 8);
+}
 void PutString(std::string* out, const std::string& s) {
   PutU64(out, s.size());
   Put(out, s.data(), s.size());
@@ -111,8 +115,8 @@ void TestLoad() {
       WriteGguf({{"projection.mixer.0", Axis(0, 1.25F)},
                  {"projection.ffn.0", Axis(1, -1.0F)},
                  {"projection.ffn.3", Axis(2, 2.0F)},
-                 {"projection.ffn.9", Axis(3, 1.0F)},     // past the model
-                 {"projection.other.1", Axis(4, 1.0F)},   // unknown site
+                 {"projection.ffn.9", Axis(3, 1.0F)},    // past the model
+                 {"projection.other.1", Axis(4, 1.0F)},  // unknown site
                  {"projection.mixer.2", std::vector<float>(kHidden, 0.0F)}},
                 "qwen35"),
       "load");
@@ -187,7 +191,9 @@ void TestRejects() {
 }
 
 #if defined(ENGINE_ENABLE_HIP)
-bool HipOk(hipError_t e) { return e == hipSuccess; }
+bool HipOk(hipError_t e) {
+  return e == hipSuccess;
+}
 
 void TestKernel() {
   int devices = 0;
@@ -252,9 +258,9 @@ void TestKernel() {
       max_error = std::max(max_error, std::abs(want - got[i]));
       residual += static_cast<double>(got[i]) * dir[i];
     }
-    Check(max_error < 1e-4, "row " + std::to_string(r) +
-                                " matches the reference: " +
-                                std::to_string(max_error));
+    Check(max_error < 1e-4,
+          "row " + std::to_string(r) +
+              " matches the reference: " + std::to_string(max_error));
     // With coef = 1 the component is removed: (1 - coef) * dot remains.
     const double expect_residual = (1.0 - scale * lambdas[r]) * dot;
     Check(std::abs(residual - expect_residual) < 1e-3 * (1 + std::abs(dot)),
