@@ -103,8 +103,7 @@ public:
         const;
     [[nodiscard]] std::size_t prompt_tokens() const noexcept;
     /// Deepest checkpoint this request retained in RAM, if any.
-    [[nodiscard]] std::optional<cache::CheckpointId> RetainedCheckpoint()
-        const;
+    [[nodiscard]] std::optional<cache::CheckpointId> RetainedCheckpoint() const;
     /// True when RetainedCheckpoint() covers the reply's generated tokens.
     [[nodiscard]] bool RetainedReplyEnd() const;
     [[nodiscard]] bool prefill_complete() const noexcept;
