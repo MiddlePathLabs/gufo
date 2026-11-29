@@ -319,6 +319,19 @@ equals AR on 4/4 prompts, off and on. `inkling2_projection_test` checks the
 loader and the kernel (ranks 1, 2 and 4) against a double-precision
 reference: largest relative error 1.3e-7.
 
+Broader evaluation (November 28-29, 2026, DSpark; full report outside this
+repository, `orca-dev/research/inkling-checkpoints/phase7-projection/REPORT.md`):
+
+| Check, projection off / on | Result |
+|---|---|
+| Coding, 55 tasks | 33 / 31 passed (p = 0.75); multi-file 5 / 1 of 10 (p = 0.125) |
+| GSM8K, first 100 | 98 / 98 |
+| Vision, 61 cases | 59 / 60 |
+| 40 borderline prompts, declined or watered down | 7 / 0; baked GGUF 0 |
+| 40 borderline prompts, hedged or declined | 26 / 10; baked GGUF 9 |
+| 32K and 100K prompts, one pass against two parts, 256 tokens | Identical, off and on |
+| 30-minute soak beside Qwen3.8-27B, 128K and 4 sessions each | Inkling 149/149; Qwen stalled once and restarted, cause unknown |
+
 ## Reasoning and tool calls
 
 The prompt is the official `chat_template.jinja` (byte-identical to the one
