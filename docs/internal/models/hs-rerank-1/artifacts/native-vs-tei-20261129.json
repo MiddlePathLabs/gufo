@@ -1,0 +1,414 @@
+{
+  "model": "hindsight-ai/hs-rerank-1",
+  "revision": "927f5be31280298a51cf29af8a29cb111ed812c5",
+  "cases": [
+    {
+      "case": "capital",
+      "documents": 4,
+      "max_score_difference": 0.0,
+      "reference_ms": 38.82649799925275,
+      "candidate_ms": 27.77591798803769,
+      "reference": [
+        {
+          "index": 0,
+          "score": 0.9961876
+        },
+        {
+          "index": 3,
+          "score": 5.795007e-05
+        },
+        {
+          "index": 2,
+          "score": 4.250917e-05
+        },
+        {
+          "index": 1,
+          "score": 7.4958854e-07
+        }
+      ],
+      "candidate": [
+        {
+          "index": 0,
+          "score": 0.9961876
+        },
+        {
+          "index": 3,
+          "score": 5.795007e-05
+        },
+        {
+          "index": 2,
+          "score": 4.250917e-05
+        },
+        {
+          "index": 1,
+          "score": 7.4958854e-07
+        }
+      ]
+    },
+    {
+      "case": "unicode",
+      "documents": 4,
+      "max_score_difference": 3.999999997569316e-12,
+      "reference_ms": 37.1843230095692,
+      "candidate_ms": 19.358486984856427,
+      "reference": [
+        {
+          "index": 0,
+          "score": 0.95470643
+        },
+        {
+          "index": 3,
+          "score": 0.009234849
+        },
+        {
+          "index": 2,
+          "score": 0.00026965188
+        },
+        {
+          "index": 1,
+          "score": 4.5709166e-05
+        }
+      ],
+      "candidate": [
+        {
+          "index": 0,
+          "score": 0.95470643
+        },
+        {
+          "index": 3,
+          "score": 0.009234849
+        },
+        {
+          "index": 2,
+          "score": 0.00026965188
+        },
+        {
+          "index": 1,
+          "score": 4.570917e-05
+        }
+      ]
+    },
+    {
+      "case": "ragged_batch",
+      "documents": 35,
+      "max_score_difference": 1.0000000000699553e-11,
+      "reference_ms": 259.9085810070392,
+      "candidate_ms": 157.00848199776374,
+      "reference": [
+        {
+          "index": 21,
+          "score": 0.055460986
+        },
+        {
+          "index": 6,
+          "score": 0.055460986
+        },
+        {
+          "index": 30,
+          "score": 0.055452257
+        },
+        {
+          "index": 15,
+          "score": 0.055452257
+        },
+        {
+          "index": 0,
+          "score": 0.055452257
+        },
+        {
+          "index": 27,
+          "score": 0.042216826
+        },
+        {
+          "index": 12,
+          "score": 0.042216826
+        },
+        {
+          "index": 24,
+          "score": 0.041028492
+        },
+        {
+          "index": 9,
+          "score": 0.041028492
+        },
+        {
+          "index": 33,
+          "score": 0.040744033
+        },
+        {
+          "index": 18,
+          "score": 0.040744033
+        },
+        {
+          "index": 3,
+          "score": 0.040744033
+        },
+        {
+          "index": 29,
+          "score": 6.122175e-05
+        },
+        {
+          "index": 22,
+          "score": 6.122175e-05
+        },
+        {
+          "index": 8,
+          "score": 6.122175e-05
+        },
+        {
+          "index": 1,
+          "score": 6.122175e-05
+        },
+        {
+          "index": 28,
+          "score": 6.061735e-05
+        },
+        {
+          "index": 14,
+          "score": 6.061735e-05
+        },
+        {
+          "index": 7,
+          "score": 6.061735e-05
+        },
+        {
+          "index": 23,
+          "score": 5.339511e-05
+        },
+        {
+          "index": 16,
+          "score": 5.339511e-05
+        },
+        {
+          "index": 2,
+          "score": 5.339511e-05
+        },
+        {
+          "index": 31,
+          "score": 4.875232e-05
+        },
+        {
+          "index": 17,
+          "score": 4.875232e-05
+        },
+        {
+          "index": 10,
+          "score": 4.875232e-05
+        },
+        {
+          "index": 26,
+          "score": 4.7456284e-05
+        },
+        {
+          "index": 19,
+          "score": 4.7456284e-05
+        },
+        {
+          "index": 5,
+          "score": 4.7456284e-05
+        },
+        {
+          "index": 34,
+          "score": 4.6204263e-05
+        },
+        {
+          "index": 20,
+          "score": 4.6204263e-05
+        },
+        {
+          "index": 13,
+          "score": 4.6204263e-05
+        },
+        {
+          "index": 32,
+          "score": 4.5075834e-05
+        },
+        {
+          "index": 25,
+          "score": 4.5075834e-05
+        },
+        {
+          "index": 11,
+          "score": 4.5075834e-05
+        },
+        {
+          "index": 4,
+          "score": 4.5075834e-05
+        }
+      ],
+      "candidate": [
+        {
+          "index": 6,
+          "score": 0.055460986
+        },
+        {
+          "index": 21,
+          "score": 0.055460986
+        },
+        {
+          "index": 0,
+          "score": 0.055452257
+        },
+        {
+          "index": 15,
+          "score": 0.055452257
+        },
+        {
+          "index": 30,
+          "score": 0.055452257
+        },
+        {
+          "index": 12,
+          "score": 0.042216826
+        },
+        {
+          "index": 27,
+          "score": 0.042216826
+        },
+        {
+          "index": 9,
+          "score": 0.041028492
+        },
+        {
+          "index": 24,
+          "score": 0.041028492
+        },
+        {
+          "index": 3,
+          "score": 0.040744033
+        },
+        {
+          "index": 18,
+          "score": 0.040744033
+        },
+        {
+          "index": 33,
+          "score": 0.040744033
+        },
+        {
+          "index": 1,
+          "score": 6.122174e-05
+        },
+        {
+          "index": 8,
+          "score": 6.122174e-05
+        },
+        {
+          "index": 22,
+          "score": 6.122174e-05
+        },
+        {
+          "index": 29,
+          "score": 6.122174e-05
+        },
+        {
+          "index": 7,
+          "score": 6.0617345e-05
+        },
+        {
+          "index": 14,
+          "score": 6.0617345e-05
+        },
+        {
+          "index": 28,
+          "score": 6.0617345e-05
+        },
+        {
+          "index": 2,
+          "score": 5.3395106e-05
+        },
+        {
+          "index": 16,
+          "score": 5.3395106e-05
+        },
+        {
+          "index": 23,
+          "score": 5.3395106e-05
+        },
+        {
+          "index": 10,
+          "score": 4.875232e-05
+        },
+        {
+          "index": 17,
+          "score": 4.875232e-05
+        },
+        {
+          "index": 31,
+          "score": 4.875232e-05
+        },
+        {
+          "index": 5,
+          "score": 4.7456284e-05
+        },
+        {
+          "index": 19,
+          "score": 4.7456284e-05
+        },
+        {
+          "index": 26,
+          "score": 4.7456284e-05
+        },
+        {
+          "index": 13,
+          "score": 4.6204263e-05
+        },
+        {
+          "index": 20,
+          "score": 4.6204263e-05
+        },
+        {
+          "index": 34,
+          "score": 4.6204263e-05
+        },
+        {
+          "index": 4,
+          "score": 4.5075838e-05
+        },
+        {
+          "index": 11,
+          "score": 4.5075838e-05
+        },
+        {
+          "index": 25,
+          "score": 4.5075838e-05
+        },
+        {
+          "index": 32,
+          "score": 4.5075838e-05
+        }
+      ]
+    },
+    {
+      "case": "truncation",
+      "documents": 2,
+      "max_score_difference": 4.0000000013640236e-10,
+      "reference_ms": 6772.701098001562,
+      "candidate_ms": 10143.79794697743,
+      "reference": [
+        {
+          "index": 1,
+          "score": 0.0061641466
+        },
+        {
+          "index": 0,
+          "score": 0.006037816
+        }
+      ],
+      "candidate": [
+        {
+          "index": 1,
+          "score": 0.006164147
+        },
+        {
+          "index": 0,
+          "score": 0.006037816
+        }
+      ]
+    }
+  ],
+  "packed_vs_alone": "passed",
+  "concurrent_requests": 8,
+  "jina_top_n_and_usage": "passed",
+  "invalid_and_overlong_inputs": "passed"
+}

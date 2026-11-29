@@ -42,6 +42,8 @@ REQUIRED_SHIPPED_COMPONENTS = {
     "ccv TensorOps ancestry",
     "llama.cpp / ggml",
     "ICU",
+    "ONNX Runtime",
+    "tokenizers (Rust crate)",
     "FFmpeg",
     "Loom / hrx-system",
 }
