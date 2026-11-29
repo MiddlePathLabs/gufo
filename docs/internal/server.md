@@ -1659,8 +1659,19 @@ needs no text backend and the llama-server stubs do not shadow it. Without a
 rerank service, a text server keeps the stubs and answers 501, and other
 servers answer 404. The in-tree model is
 [Qwen3-Reranker 0.6B](models/qwen3-reranker-0.6b/README.md)
-(`src/models/qwen3_reranker`); other extensions register a `RerankProvider`
-(`gufo/ext/rerank.hpp`) the same way. llama-swap does not route
+(`src/models/qwen3_reranker`). The `hs_rerank` extension runs Hindsight's
+`hs-rerank-1` ONNX checkpoint on CPU inside Gufo, using its Hugging Face
+tokenizer and 8,192-token pair limit. Install ONNX Runtime development
+libraries before building this extension. Pass the checkpoint directory to
+`--model`; it must contain `config.json`, `tokenizer.json` and
+`onnx/model.onnx`. To serve it beside an LLM in the same process, add
+`--rerank-model /path/to/hs-rerank-1` to `gufo serve llm`. Both capabilities
+share the listener, `/v1/models` and `/metrics`; no external rerank service
+is called. Rerank workers use up to 16 CPU threads and length-grouped batches
+of at most 16 pairs and 8,192 padded tokens. Scores apply sigmoid to the
+checkpoint's logits, as TEI does. Cancellation is checked between batches.
+Other extensions register a `RerankProvider` (`gufo/ext/rerank.hpp`) the same
+way. llama-swap does not route
 `/v2/rerank` by model; give Cohere clients the base URL
 `http://<llama-swap>/upstream/<model>`, which it forwards with the prefix
 removed.
