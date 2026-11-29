@@ -825,8 +825,8 @@ public:
     const auto& host = projection_->Host();
     const std::string identity =
         "projection-v1;layers=" + std::to_string(host.first_layer) + "-" +
-        std::to_string(host.last_layer) + ";sha256=" +
-        projection_->Fingerprint();
+        std::to_string(host.last_layer) +
+        ";sha256=" + projection_->Fingerprint();
     component_identity_.insert(component_identity_.end(), identity.begin(),
                                identity.end());
   }
@@ -1733,8 +1733,8 @@ std::shared_ptr<ext::TextModelRunner> CreateQwenTextRunner(
     }
     if (!warning.empty())
       std::fprintf(stderr, "gufo: warning: %s\n", warning.c_str());
-    projection = hip::QwenGpuProjection::Create(std::move(host),
-                                                &projection_error);
+    projection =
+        hip::QwenGpuProjection::Create(std::move(host), &projection_error);
     if (!projection) {
       if (error)
         *error = projection_error;
