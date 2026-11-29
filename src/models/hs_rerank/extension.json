@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "name": "hs_rerank",
+  "version": "0.1.0",
+  "api_version": ">= 0.3.0",
+  "entry": "hs_rerank_register",
+  "registration_target": "gufo_hs_rerank",
+  "depends": [],
+  "platforms": ["linux", "windows"],
+  "providers": [{
+    "id": "hs-rerank-1", "capability": "rerank",
+    "keys": ["safetensors:modernbert"],
+    "model_ids": ["hindsight-ai/hs-rerank-1"],
+    "target": "gufo_hs_rerank", "entry": "hs_rerank_provider_register"
+  }],
+  "options": [],
+  "targets": {"gufo_hs_rerank": {"requires": []}},
+  "packages": [{"pkg_config": "libonnxruntime", "nix": "onnxruntime", "windows": "onnxruntime"}]
+}

@@ -20,6 +20,8 @@ Non-Nix builds must retain the notices of the versions they actually distribute.
 | rocPRIM | Headers compiled into kernels | `MIT` | ROCm 7.2.3; flake.lock | [ROCm/rocm-libraries](https://github.com/ROCm/rocm-libraries) |
 | rocWMMA | Headers compiled into kernels | `MIT` | ROCm 7.2.3; flake.lock | [ROCm/rocWMMA](https://github.com/ROCm/rocWMMA) |
 | Composable Kernel | Adapted short-attention arithmetic; no library/header dependency | `MIT` | ROCm 7.2.3; flake.lock | [ROCm/composable_kernel](https://github.com/ROCm/composable_kernel) |
+| ONNX Runtime | Linked by hs_rerank; CPU inference | `MIT` | 1.23.2 (checksum-pinned CPU runtime image) | [microsoft/onnxruntime](https://github.com/microsoft/onnxruntime) |
+| tokenizers (Rust crate) | Linked; checkpoint tokenizer | `Apache-2.0` | 0.22.2; Cargo.lock | [huggingface/tokenizers](https://github.com/huggingface/tokenizers) |
 | ICU | Linked; Unicode normalization/tokenization | `Unicode-3.0` | 78.3; flake.lock | [unicode-org/icu](https://github.com/unicode-org/icu) |
 | libwebp | Linked; WebP decoding | `BSD-3-Clause` | 1.6.0; flake.lock | [webmproject/libwebp](https://chromium.googlesource.com/webm/libwebp) |
 | libopus | Linked; Ogg Opus audio decoding; [license text](licenses/libopus.txt) | `BSD-3-Clause` | 1.6.1; flake.lock | [xiph/opus](https://github.com/xiph/opus) |

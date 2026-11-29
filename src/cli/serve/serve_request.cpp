@@ -57,6 +57,7 @@ server::TextServeConfig TextOf(const GufoCliServeLlm& options) {
   server::TextServeConfig text;
   text.model = Native(options.model);
   text.vision_model_path = Native(options.vision_model_path);
+  text.rerank_model_path = Native(options.rerank_model_path);
   text.served_model_names =
       Strings(options.served_model_names, options.served_model_name_count);
   Set(options.max_context, &text.max_context);

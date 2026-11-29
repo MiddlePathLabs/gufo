@@ -4058,6 +4058,17 @@ void TestRerankService() {
       ExpectStatus(response, 200);
       assert(response.find(ranked) != std::string::npos);
     }
+    const auto models = SendParts("127.0.0.1", server.port(),
+                                  {"GET /v1/models HTTP/1.1\r\n\r\n"});
+    ExpectStatus(models, 200);
+    assert(models.find("\"id\":\"test\"") != std::string::npos);
+    assert(models.find("\"id\":\"rerank-test\"") != std::string::npos);
+    const auto metrics = SendParts("127.0.0.1", server.port(),
+                                   {"GET /metrics HTTP/1.1\r\n\r\n"});
+    ExpectStatus(metrics, 200);
+    assert(metrics.find("llamacpp:prompt_tokens_total") != std::string::npos);
+    assert(metrics.find("gufo_rerank_requests_total{status=\"ok\"} 5") !=
+           std::string::npos);
     server.stop();
   }
   {
