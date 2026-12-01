@@ -1700,6 +1700,13 @@ HttpResponse HttpServer::handle_request(const HttpRequest& req) {
       return DeviceLost();
     return response;
   }
+  if (rerank_ != nullptr && req.method == "GET" && req.path == "/info") {
+    if (!rerank_->ready()) {
+      return Err(503, "Service Unavailable", "rerank service is not ready",
+                 "server_error", "rerank_service_unavailable");
+    }
+    return HandleRerankInfoRequest(*rerank_);
+  }
   if (metrics_ && req.method == "GET" &&
       (req.path == "/metrics" || req.path == "/v1/metrics")) {
     return metrics_();
