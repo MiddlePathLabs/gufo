@@ -7,10 +7,10 @@
 
 use crate::app::Call;
 use crate::host::{Host, Raised};
-use crate::json::Json;
+use crate::json::{self, Json};
 use crate::memory::no_memory;
 use crate::reply::Answer;
-use crate::rerank_request::{Input, Request, Stop, parse, read, texts_of};
+use crate::rerank_request::{Input, MAX_DOCUMENTS, Request, Stop, parse, read, texts_of};
 use crate::service::{Inputs, Model, Refusal, Refused};
 use gufo_json::{Numbers, Value};
 
@@ -165,10 +165,46 @@ fn score(model: Model<'_>, call: &Call<'_>) -> Result<Answer, Stop> {
     Ok(answer)
 }
 
+const NOT_READY: (&str, &str) = ("rerank service is not ready", "rerank_service_unavailable");
+
+/// `GET /info` in Text Embeddings Inference's shape, for TEI clients that
+/// read the model before reranking (Hindsight's `tei` reranker requires it).
+pub fn info(host: &Host, _: &Call<'_>) -> Result<Answer, Raised> {
+    host.with_model(host.rerank(), NOT_READY, |model| {
+        let body = json::object(|o| {
+            o.key("model_id").string(model.id());
+            o.key("model_sha").raw(b"null");
+            o.key("served_model_name").string(model.id());
+            // A single-logit sequence classifier, as TEI reports a
+            // cross-encoder.
+            o.key("model_type").object(|kind| {
+                kind.key("reranker").object(|reranker| {
+                    reranker.key("id2label").object(|labels| {
+                        labels.key("0").string(b"LABEL_0");
+                    });
+                    reranker.key("label2id").object(|labels| {
+                        labels.key("LABEL_0").count(0);
+                    });
+                });
+            });
+            o.key("max_client_batch_size").count(MAX_DOCUMENTS);
+            // Requests truncate only when they send `"truncate": true`.
+            o.key("auto_truncate").bool(false);
+            o.key("backend").string(model.backend());
+        })?;
+        let mut answer = Answer::ok(body);
+        answer.headers = vec![
+            ("Content-Type", b"application/json".to_vec()),
+            ("X-Gufo-Schema", SCHEMA.to_vec()),
+        ];
+        Ok(answer)
+    })
+}
+
 pub fn rerank(host: &Host, call: &Call<'_>) -> Result<Answer, Raised> {
     host.with_model(
         host.rerank(),
-        ("rerank service is not ready", "rerank_service_unavailable"),
+        NOT_READY,
         |model| {
             if call.method != "POST" {
                 return Ok(Answer::service_error(

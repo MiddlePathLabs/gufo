@@ -174,6 +174,7 @@ pub fn routes(host: &Host) -> Vec<Entry> {
     }
     if host.rerank().is_some() {
         routes.push((RERANK, Methods::Any, rerank::rerank));
+        routes.push((&["/info"], Methods::Get, rerank::info));
     }
     if host.images().is_some() {
         routes.push((IMAGES, Methods::Any, images::images));
