@@ -17,6 +17,11 @@ inline constexpr std::string_view kRerankApiSchema = "gufo.rerank-api.v1";
 [[nodiscard]] HttpResponse HandleRerankApiRequest(const HttpRequest& request,
                                                   RerankService& service);
 
+/// `GET /info` in Text Embeddings Inference's shape, for TEI clients that
+/// read the model before reranking (Hindsight's `tei` reranker requires it).
+[[nodiscard]] HttpResponse HandleRerankInfoRequest(
+    const RerankService& service);
+
 }  // namespace gufo::server
 
 #endif  // GUFO_SERVER_RERANK_API_HPP_

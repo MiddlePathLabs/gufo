@@ -4552,6 +4552,13 @@ void TestRerankService() {
     assert(metrics.find("llamacpp:prompt_tokens_total") != std::string::npos);
     assert(metrics.find("gufo_rerank_requests_total{status=\"ok\"} 5") !=
            std::string::npos);
+    // Hindsight's TEI reranker reads /info before its first request.
+    const auto info =
+        SendParts("127.0.0.1", server.port(), {"GET /info HTTP/1.1\r\n\r\n"});
+    ExpectStatus(info, 200);
+    assert(info.find("\"model_id\":\"rerank-test\"") != std::string::npos);
+    assert(info.find("\"reranker\":{") != std::string::npos);
+    assert(info.find("\"max_client_batch_size\":2048") != std::string::npos);
     server.stop();
   }
   {
