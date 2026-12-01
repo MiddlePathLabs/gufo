@@ -515,4 +515,37 @@ HttpResponse HandleRerankApiRequest(const HttpRequest& request,
                "method_not_allowed");
 }
 
+HttpResponse HandleRerankInfoRequest(const RerankService& service) {
+  // A single-logit sequence classifier, as TEI reports a cross-encoder.
+  json::Value id2label = json::Value::object();
+  id2label["0"] = "LABEL_0";
+  json::Value label2id = json::Value::object();
+  label2id["LABEL_0"] = 0;
+  json::Value reranker = json::Value::object();
+  reranker["id2label"] = std::move(id2label);
+  reranker["label2id"] = std::move(label2id);
+  json::Value model_type = json::Value::object();
+  model_type["reranker"] = std::move(reranker);
+
+  json::Value root = json::Value::object();
+  root["model_id"] = service.model_id();
+  root["model_sha"] = nullptr;
+  root["served_model_name"] = service.model_id();
+  root["model_type"] = std::move(model_type);
+  root["max_client_batch_size"] =
+      static_cast<double>(RerankService::kMaxDocuments);
+  // Requests truncate only when they send `"truncate": true`.
+  root["auto_truncate"] = false;
+  root["backend"] = service.backend_name();
+  return {
+      .status = 200,
+      .reason = "OK",
+      .body = root.dump(),
+      .headers = {{"Content-Type", "application/json"},
+                  {"X-Gufo-Schema", std::string(kRerankApiSchema)}},
+      .streaming_body = {},
+      .log_details = {},
+  };
+}
+
 }  // namespace gufo::server
