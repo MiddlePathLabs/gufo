@@ -17,6 +17,8 @@ add_qwen4_35b_a3b_test(continuation_layout gufo_qwen4_35b_a3b "cpu")
 add_qwen4_35b_a3b_test(ngram gufo_qwen4_35b_a3b "cpu")
 add_qwen4_35b_a3b_test(mtp_sampling gufo_core "cpu")
 add_qwen4_35b_a3b_test(rope_scaling gufo_qwen4_35b_a3b "cpu")
+add_qwen4_35b_a3b_test(projection_loader gufo_qwen4_35b_a3b
+  "cpu;correctness")
 
 add_executable(qwen4_35b_a3b_reference_probe EXCLUDE_FROM_ALL reference_probe.cpp)
 target_link_libraries(qwen4_35b_a3b_reference_probe PRIVATE
@@ -40,5 +42,9 @@ if (ENGINE_ENABLE_HIP)
   add_executable(qwen4_35b_a3b_gpu_probe EXCLUDE_FROM_ALL gpu_probe.cpp
     mtp_audit.cpp)
   target_link_libraries(qwen4_35b_a3b_gpu_probe PRIVATE
+    gufo_qwen4_35b_a3b_reference qwen4_35b_a3b_test_hip)
+  add_executable(qwen4_35b_a3b_projection_gate EXCLUDE_FROM_ALL
+    projection_gate_test.cpp)
+  target_link_libraries(qwen4_35b_a3b_projection_gate PRIVATE
     gufo_qwen4_35b_a3b_reference qwen4_35b_a3b_test_hip)
 endif()
