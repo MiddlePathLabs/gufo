@@ -233,7 +233,7 @@ void Executor::CombineBatch(float* res, const float* gamma, std::uint32_t rows,
     if (rows <= kDecodeRows &&
         HcCombineQ8_1(res, s_.block_out, s_.inject, inject_parts_, gamma, s_.xn,
                       s_.xn_q8_1, rows, c.hidden_size, c.hc_count, c.rms_eps,
-                      stream_)) {
+                      stream_, proj)) {
       xn_q8_ready_ = {s_.xn, s_.xn_q8_1, rows, c.HcDim()};
       return;
     }
@@ -243,7 +243,7 @@ void Executor::CombineBatch(float* res, const float* gamma, std::uint32_t rows,
             Q8TiledBytes(scratch_rows_, model_->max_q8_cols()) &&
         HcCombineQ8_1(res, s_.block_out, s_.inject, inject_parts_, gamma, s_.xn,
                       s_.x_q8t, rows, c.hidden_size, c.hc_count, c.rms_eps,
-                      stream_)) {
+                      stream_, proj)) {
       q8t_src_ = s_.xn;
       q8t_rows_ = rows;
       q8t_cols_ = c.HcDim();
