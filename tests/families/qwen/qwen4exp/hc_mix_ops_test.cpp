@@ -1024,6 +1024,13 @@ int main() {
       for (std::uint32_t n = 2; n <= 9; ++n)
         CheckPerRowSteering<2560, 320>(n, ablate, n <= 8);
     }
+    for (std::uint32_t n : {1U, 5U, 8U})
+      CheckFusedDecodeMixer<2048, 256>(n, true, 1.0F, MixerReference::Scalar,
+                                       true, false, true);
+    // Steered rows of the wider batch launches (per-row session toggles).
+    for (std::uint32_t n = 9; n <= 12; ++n)
+      CheckFusedDecodeMixer<2048, 256>(n, true, 1.0F, MixerReference::Batch,
+                                       true, false, true);
     CheckFusedProjection(96);
     CheckFusedProjection(2049);
     for (std::uint32_t n : {7U, 96U, 1619U})
