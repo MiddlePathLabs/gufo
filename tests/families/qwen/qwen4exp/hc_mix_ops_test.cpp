@@ -687,6 +687,9 @@ int main() {
                                        MixerReference::Scalar, true);
       CheckFusedDecodeMixer<2048, 256>(n, true, 0.0001F, MixerReference::Batch);
     }
+    for (std::uint32_t n : {1U, 5U, 8U})
+      CheckFusedDecodeMixer<2048, 256>(n, true, 1.0F, MixerReference::Scalar,
+                                       true, true);
     CheckFusedProjection(96);
     CheckFusedProjection(2049);
     for (std::uint32_t n : {7U, 96U, 1619U})

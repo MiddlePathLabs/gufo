@@ -28,3 +28,20 @@ if(TARGET gufo_qwen4_35b_a3b_hip)
     RUN_SERIAL TRUE
     TIMEOUT 600)
 endif()
+
+add_executable(qwen4_35b_a3b_projection_loader_test projection_loader_test.cpp)
+target_link_libraries(qwen4_35b_a3b_projection_loader_test PRIVATE
+  gufo_qwen_qwen4exp_model)
+add_test(NAME qwen4_35b_a3b.projection_loader
+  COMMAND qwen4_35b_a3b_projection_loader_test)
+set_tests_properties(qwen4_35b_a3b.projection_loader PROPERTIES
+  LABELS "qwen4_35b_a3b;cpu;correctness")
+add_dependencies(qwen4_35b_a3b_tests qwen4_35b_a3b_projection_loader_test)
+
+if (ENGINE_ENABLE_HIP)
+  add_executable(qwen4_35b_a3b_projection_gate EXCLUDE_FROM_ALL
+    projection_gate_test.cpp)
+  target_link_libraries(qwen4_35b_a3b_projection_gate PRIVATE
+    gufo_qwen_qwen4exp_reference gufo_qwen4_35b_a3b_hip
+    gufo_qwen_qwen4exp_engine hip::host)
+endif()
