@@ -1935,6 +1935,10 @@ bool Executor::ForwardBatchImpl(std::span<const BatchItem> items, bool wide,
               ext::qwen::qwen4exp::StageOutputKind::kMixer)) {
         return false;
       }
+      // A steered mixer writer's rows lose their basis component here, per
+      // row's session, before either combine route reads block_out.
+      WriterProject(base.block_out, rows, c.hidden_size,
+                    WriterRowsFor(il, WriterSite::kMixer), stream_);
       // This immediate combine/mix pair has no intervening residual reader.
       // Reuse the scalar route's existing exact fused decode implementation;
       // wider rows and deferred/other-format states keep the batched path.
@@ -1963,7 +1967,9 @@ bool Executor::ForwardBatchImpl(std::span<const BatchItem> items, bool wide,
               : nullptr;
       const bool fuse_attn =
           next_attn != nullptr && FusedMixer(*next_attn, rows);
-      moe_defer_ok_ = fuse_attn;
+      // A steered MoE writer stores its epilogue in MoeBatch, as Forward's
+      // does in Moe: the projection below reads the finished block_out.
+      moe_defer_ok_ = fuse_attn && !WriterSteered(il, WriterSite::kFfn);
       const bool moe_ok = MoeBatch(l, base.mixed, base.block_out, rows, error);
       moe_defer_ok_ = false;
       if (!moe_ok) {
@@ -1976,6 +1982,8 @@ bool Executor::ForwardBatchImpl(std::span<const BatchItem> items, bool wide,
                                       : layers[il + 1].hc_attn.norm.f32())
               : model_->hc_head().norm.f32();
       UseScratch(base);
+      WriterProject(base.block_out, rows, c.hidden_size,
+                    WriterRowsFor(il, WriterSite::kFfn), stream_);
       if (fuse_attn && pending_combine_.mixer == nullptr && !res_deferred_ &&
           !defer_residual_ && !moe_pending_) {
         DropReadyQ8();

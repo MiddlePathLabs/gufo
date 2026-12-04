@@ -322,7 +322,10 @@ bool Executor::Forward(Session& session, std::span<const std::int32_t> tokens,
   gdn_table_ = session.rollback_table_;
   gdn_layers_ = session.linear_.data();
   control_host_->projection =
-      projection_dirs_ != nullptr && session.projection_enabled_ ? 1u : 0u;
+      (projection_dirs_ != nullptr || writer_basis_ != nullptr) &&
+              session.projection_enabled_
+          ? 1u
+          : 0u;
   // Sparse selection only changes the result once a query can see more
   // than the token budget; every layer of this model shares one ratio.
   const bool sparse = c.compress_ratio > 0 && start_pos + n > c.indexer_top_k;
@@ -825,10 +828,14 @@ bool Executor::ForwardBody(Session& session, std::uint32_t n,
       steer_ = mixer_steer;
       // A decode pass's MoE epilogue runs in the next layer's fused mixer
       // when the combine below joins it.
+      // A steered MoE writer stores its epilogue in Moe so the combine
+      // projects block_out: the route a batch takes, bit for bit.
       const bool defer_epilogue = !prefill_phase && next_norm != nullptr &&
                                   il + 1 < end_layer &&
-                                  FusedMixer(layers[il + 1].hc_attn, rows);
-      if (!FfnOutput(l, rows, defer_epilogue, error_msg))
+                                  FusedMixer(layers[il + 1].hc_attn, rows) &&
+                                  !WriterSteered(il, WriterSite::kFfn);
+      if (!FfnOutput(l, rows, defer_epilogue, error_msg,
+                     WriterFor(il, WriterSite::kMixer, session)))
         return false;
       // The next layer's attention mixer follows the MoE epilogue.
       if (il + 1 < end_layer)
@@ -837,7 +844,8 @@ bool Executor::ForwardBody(Session& session, std::uint32_t n,
       // next_norm is null before a PLE layer).
       Combine(s_.res, next_norm, rows, next_inject,
               il + 1 < end_layer ? &layers[il + 1].hc_attn : nullptr,
-              ProjectionFor(il, session));
+              ProjectionFor(il, session),
+              WriterFor(il, WriterSite::kFfn, session));
       return true;
     };
     if (skipped != 0) {
@@ -1035,7 +1043,8 @@ bool Executor::MixerInput(const DeviceLayer& l, std::uint32_t il,
 }
 
 bool Executor::FfnOutput(const DeviceLayer& l, std::uint32_t rows,
-                         bool defer_epilogue, std::string* error_msg) const {
+                         bool defer_epilogue, std::string* error_msg,
+                         const WriterProjectionArgs& mixer_writer) const {
   defer_residual_ = stages_->MoeDefersEpilogue(StageCtx(&l, rows, error_msg));
   // The wide FFN reads the mix only through its F16 rows (router, routed
   // experts) and the shared expert's tiled Q8 rows, or its F16 rows
@@ -1054,7 +1063,7 @@ bool Executor::FfnOutput(const DeviceLayer& l, std::uint32_t rows,
                        shexp_half) &&
                       !HasSharedInputLora(l);
   Combine(s_.res, l.hc_ffn.norm.f32(), rows, InjectWeights(l.hc_ffn),
-          &l.hc_ffn);
+          &l.hc_ffn, {}, mixer_writer);
   mix_next_ = &l.router;
   const bool mixed_ok = HcMix(l.hc_ffn, s_.res, true, s_.mixed, s_.inject, rows,
                               error_msg, no_f32 && shexp_half, no_f32);

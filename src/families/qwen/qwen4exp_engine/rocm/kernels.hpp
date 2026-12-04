@@ -161,6 +161,25 @@ void HcMixEpilogueVec4F16(const __half* xn, const float* gate,
                           hipStream_t stream, std::size_t half_stride = 0,
                           std::size_t xn_pad = 0);
 
+/// Operands of the optional writer-level projection (projection.hpp,
+/// ProjectionKind::kWriter): a writer output row `y` becomes
+/// `y - scale * B (B^T y)` before any combine injects it into the streams.
+/// `basis` is this writer's B as `rank` rows of [hidden] (rank 2; a rank-1
+/// file has a zero second row). `enable` / `enable_rows` work as in
+/// ProjectionArgs; a null basis or a zero enable leaves the row untouched.
+struct WriterProjectionArgs {
+  const float* basis{nullptr};
+  const std::uint32_t* enable{nullptr};
+  const std::uint32_t* enable_rows{nullptr};
+  float scale{0.0F};
+};
+/// x[t] <- x[t] - scale * B (B^T x[t]) in place over `rows` rows of
+/// `hidden` floats, one block per row: the projected writer output every
+/// combine route then reads (block_out after the mixer output projection or
+/// the MoE epilogue). Nothing is launched for a null basis.
+void WriterProject(float* x, std::uint32_t rows, std::uint32_t hidden,
+                   const WriterProjectionArgs& writer, hipStream_t stream);
+
 /// res[t][s][i] += block_out[t][i] * 2*sigmoid(inject[t][s] / streams), and
 /// when `gamma` is non-null also the next mixer's grouped RMSNorm of the
 /// updated residual into `xn`.
@@ -234,6 +253,10 @@ void HcApplyDeferred(float* res, const float* block_out, const float* w,
 /// updated residual as BF16 (wide prefill); it is read from res16 when
 /// `res16_in`, else from res. The expert rows are `expert_stride` halves
 /// apart (0: hidden).
+/// A non-null `writer.basis` projects the fused MoE block output as
+/// WriterProject would: a first launch subtracts each enabled token's
+/// `w_s * scale * B (B^T y)` from its four streams (in the residual the
+/// combine reads), then the unchanged combine adds `w_s * y`.
 bool HcCombineMoeF16(
     float* res, const __half* expert_out, const float* weights,
     const float* shared_out, const float* gate, std::uint32_t gate_stride,
@@ -245,7 +268,7 @@ bool HcCombineMoeF16(
     std::uint16_t* res16 = nullptr, bool res16_in = false,
     const hip::SteeringTerm& steer = {}, std::size_t xn_pad = 0,
     std::size_t expert_stride = 0,
-    const ProjectionArgs& proj = {});
+    const ProjectionArgs& proj = {}, const WriterProjectionArgs& writer = {});
 
 /// x[i] = silu(x[i] * scale), in place over `count` floats.
 void SiluScale(float* x, float scale, std::size_t count, hipStream_t stream);

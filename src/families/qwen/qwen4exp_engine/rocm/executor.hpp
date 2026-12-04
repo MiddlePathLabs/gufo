@@ -1242,7 +1242,8 @@ private:
   void Combine(float* res, const float* gamma, std::uint32_t n_tokens,
                const float* inject_w = nullptr,
                const DeviceMixer* next = nullptr,
-               const ProjectionArgs& proj = {}) const;
+               const ProjectionArgs& proj = {},
+               const WriterProjectionArgs& writer = {}) const;
   /// The projection operands for layer `il`'s FFN/MoE combine in `session`:
   /// a null dir when no vector is loaded, the layer sits outside the steered
   /// range, or its scale is zero. `enable` is the session's control word, so
@@ -1251,6 +1252,17 @@ private:
   /// The batch-decode counterpart of ProjectionFor: the enable is the
   /// per-row array ForwardBatchImpl fills from each item's session.
   ProjectionArgs ProjectionRowsFor(std::uint32_t il) const;
+  /// Whether a loaded writer projection steers layer `il`'s `site` writer.
+  bool WriterSteered(std::uint32_t il, WriterSite site) const;
+  /// The writer projection operands of layer `il`'s `site` writer (a null
+  /// basis when unsteered), without an enable.
+  WriterProjectionArgs WriterArgs(std::uint32_t il, WriterSite site) const;
+  /// WriterArgs enabled by `session`'s control word (captured graphs reread
+  /// it at execution).
+  WriterProjectionArgs WriterFor(std::uint32_t il, WriterSite site,
+                                 const Session& session) const;
+  /// WriterArgs enabled per row by the batch's mapped enables.
+  WriterProjectionArgs WriterRowsFor(std::uint32_t il, WriterSite site) const;
   /// Whether HcMix runs a decode batch of `m` as one HcMixQ8Fused launch.
   bool FusedMixer(const DeviceMixer& m, std::uint32_t n_tokens) const;
   /// Whether a one-token pass quantizes its down input in the gated launch.
@@ -1423,9 +1435,11 @@ private:
                   bool normed, bool sparse, std::string* error_msg) const;
   /// The layer from its mixer's output to its MoE output, both in
   /// s_.block_out. `defer_epilogue` lets a decode pass leave the MoE epilogue
-  /// to the combine that follows.
+  /// to the combine that follows. `mixer_writer` projects the mixer's output
+  /// in the combine that precedes the FFN.
   bool FfnOutput(const DeviceLayer& l, std::uint32_t rows, bool defer_epilogue,
-                 std::string* error_msg) const;
+                 std::string* error_msg,
+                 const WriterProjectionArgs& mixer_writer = {}) const;
   /// The grouped norm layer `il + 1`'s mixer starts with, which layer `il`'s
   /// last combine computes; null for the last layer and before a PLE layer.
   [[nodiscard]] const float* NextNorm(std::uint32_t il) const;
@@ -1592,10 +1606,13 @@ private:
   /// a steering plan with one term per site, on one device without an
   /// output hook. Its LoRA updates, if any, keep their eager kernels, and a
   /// LoRA term then leaves the steered route unchanged (a zero B is exact).
+  /// A loaded writer projection reads the steered write, so steering then
+  /// runs in place ahead of it.
   [[nodiscard]] bool FusesSteering(
       const hip::DeviceLoraPlan* plan) const noexcept {
     return plan != nullptr && plan->Steering() && plan->OneSteerPerSite() &&
-           !reduce_output_hook_ && model_->tp_world_size() == 1;
+           writer_basis_ == nullptr && !reduce_output_hook_ &&
+           model_->tp_world_size() == 1;
   }
   /// The pass fuses its plan's steering (FusesSteering); steer_ is then the
   /// term of the write in s_.block_out the next combine reads.
@@ -2074,6 +2091,11 @@ private:
   /// kernels read the device alias `projection_rows_`.
   std::uint32_t* projection_rows_host_{nullptr};
   std::uint32_t* projection_rows_{nullptr};
+  /// Optional writer projection (ProjectionKind::kWriter): device bases
+  /// [layers][kWriterSites][kWriterRank][hidden] and host strengths
+  /// [layers][kWriterSites], over projection_first_..projection_last_.
+  float* writer_basis_{nullptr};
+  std::vector<float> writer_scales_;
   /// Set by Moe when its epilogue is left for the combine that follows.
   mutable bool moe_pending_{false};
   /// A wide prefill layer may keep its residual as BF16 (s_.res16): the
