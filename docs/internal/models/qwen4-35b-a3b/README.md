@@ -54,3 +54,27 @@ The goldens in `tests/fixtures/chat_template_hf_goldens.json` (`qwen4`) come
 from the official encoder and `tiktoken.model` through
 `tools/qwen-flash/qwen4_chat_goldens.py`. They pin rendered bytes, and the
 token ids too when `GUFO_QWEN4_GGUF` points at the GGUF.
+
+## Runtime residual projection
+
+Qwen4 carries Flash-Next's
+[runtime residual projection](../qwen3.8-flash-next/README.md#runtime-residual-projection)
+unchanged: the same `--projection-vector`, `--projection-layers` and
+`--projection-default-on` serve options, the same per-request
+`"projection": true` opt-in read from device control state, and the same
+cache-identity rules (the request's projection state in every prompt-cache
+identity; the vector's fingerprint and steered range in the disk-cache
+compatibility identity). Each hyper-connection stream is updated as
+`h <- h - s * (h . v) * v` at the FFN/MoE combine boundary of the steered
+layers, between the residual write and the next mixer's grouped norm, in the
+plain, Q8, batch and fused decode-mixer combines alike.
+
+A vector must carry 2048-wide `direction.N` tensors for layers `1..39`; a
+Flash-Next vector (2560 wide) is rejected at load. The direction table is
+one `[40][2048]` F32 device buffer (320 KiB). Projection off is bitwise
+identical to a server without the option (`qwen4_35b_a3b_projection_gate`
+gate 0, with the weights).
+
+No Qwen4 direction is published with this model; any vector must be derived
+and measured for it. Its effect, including on safety behavior and factual
+reliability, depends on the direction being meaningful for these weights.
