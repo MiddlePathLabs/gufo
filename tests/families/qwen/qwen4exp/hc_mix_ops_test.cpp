@@ -694,6 +694,13 @@ int main() {
         for (float scale : {0.0001F, 1.0F, 10000.0F})
           CheckFusedDecodeMixer<2048, 256>(n, with_inject, scale,
                                            MixerReference::Batch);
+    for (std::uint32_t n : {1U, 5U, 8U})
+      CheckFusedDecodeMixer<2048, 256>(n, true, 1.0F, MixerReference::Scalar,
+                                       true, true);
+    // Steered rows of the wider batch launches (per-row session toggles).
+    for (std::uint32_t n = 9; n <= 12; ++n)
+      CheckFusedDecodeMixer<2048, 256>(n, true, 1.0F, MixerReference::Batch,
+                                       true, true);
     CheckFusedProjection(96);
     CheckFusedProjection(2049);
     for (std::uint32_t n : {7U, 96U, 1619U})
