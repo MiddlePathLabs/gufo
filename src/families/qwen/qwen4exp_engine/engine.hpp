@@ -74,8 +74,9 @@ struct ModelOptions {
   /// Maximum proposals per cycle; acceptance history selects the length.
   std::uint32_t max_draft_tokens = kMaxMtpDraftTokens;
   std::string vision_model_path;
-  /// Optional runtime projection vector (llama.cpp control-vector GGUF,
-  /// `direction.N` tensors). Empty leaves the feature off entirely and the
+  /// Optional runtime projection: a llama.cpp control-vector GGUF
+  /// (`direction.N`) or a writer projection GGUF (`projection.{mixer,ffn}.N`,
+  /// see projection.hpp). Empty leaves the feature off entirely and the
   /// engine on today's code path.
   std::string projection_vector_path;
   /// Inclusive steered layer range "LO-HI" at the FFN/MoE combine boundary;

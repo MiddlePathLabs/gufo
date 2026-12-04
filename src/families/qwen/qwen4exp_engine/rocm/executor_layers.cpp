@@ -546,9 +546,46 @@ ProjectionArgs Executor::ProjectionRowsFor(std::uint32_t il) const {
   return p;
 }
 
+bool Executor::WriterSteered(std::uint32_t il, WriterSite site) const {
+  return writer_basis_ != nullptr && il >= projection_first_ &&
+         il <= projection_last_ &&
+         writer_scales_[static_cast<std::size_t>(il) * kWriterSites +
+                        static_cast<std::uint32_t>(site)] != 0.0F;
+}
+
+WriterProjectionArgs Executor::WriterArgs(std::uint32_t il,
+                                          WriterSite site) const {
+  if (!WriterSteered(il, site))
+    return {};
+  WriterProjectionArgs w;
+  w.basis = writer_basis_ + (static_cast<std::size_t>(il) * kWriterSites +
+                             static_cast<std::uint32_t>(site)) *
+                                kWriterRank * config().hidden_size;
+  w.scale = writer_scales_[static_cast<std::size_t>(il) * kWriterSites +
+                           static_cast<std::uint32_t>(site)];
+  return w;
+}
+
+WriterProjectionArgs Executor::WriterFor(std::uint32_t il, WriterSite site,
+                                         const Session& session) const {
+  WriterProjectionArgs w = WriterArgs(il, site);
+  if (w.basis != nullptr)
+    w.enable = &session.control_->projection;
+  return w;
+}
+
+WriterProjectionArgs Executor::WriterRowsFor(std::uint32_t il,
+                                             WriterSite site) const {
+  WriterProjectionArgs w = WriterArgs(il, site);
+  if (w.basis != nullptr)
+    w.enable_rows = projection_rows_;
+  return w;
+}
+
 void Executor::Combine(float* res, const float* gamma, std::uint32_t n_tokens,
                        const float* inject_w, const DeviceMixer* next,
-                       const ProjectionArgs& proj) const {
+                       const ProjectionArgs& proj,
+                       const WriterProjectionArgs& writer) const {
   const Config& c = config();
   inject_fused_ = nullptr;
   const bool moe_vec = std::exchange(moe_vec_pending_, false);
@@ -556,6 +593,14 @@ void Executor::Combine(float* res, const float* gamma, std::uint32_t n_tokens,
                          !MatrixRows(n_tokens) && FusedMixer(*next, n_tokens);
   if (moe_vec && !fuse_next)
     PendingMoeEpilogue(n_tokens);
+  // A steered writer's output is projected where it is final: here when
+  // block_out already holds it (every mixer output, and an MoE epilogue that
+  // ran in Moe or just above); a pending F16 epilogue projects inside
+  // HcCombineMoeF16 or right after its fallback store. Steered FFN layers
+  // never leave the epilogue to the next fused mixer (moe_defer_ok_).
+  assert(writer.basis == nullptr || !(moe_vec && fuse_next));
+  if (!moe_pending_)
+    WriterProject(s_.block_out, n_tokens, c.hidden_size, writer, stream_);
   // Wide batches hand the next mixer an F16 norm for its epilogue and the
   // same norm quantized into the tiled Q8 layout for its W8A8 down
   // projection: half the bytes for the combine and the epilogue, and no
@@ -584,7 +629,7 @@ void Executor::Combine(float* res, const float* gamma, std::uint32_t n_tokens,
             gamma, s_.xn_half, s_.xn_q8t, n_tokens, c.hidden_size, c.hc_count,
             c.rms_eps, stream_, deferred ? s_.block_out : nullptr,
             deferred ? s_.hc_defer_w : nullptr, s_.inject, fused_w, res16,
-            res16_live_, proj)) {
+            res16_live_, proj, writer)) {
       inject_fused_ = fused_w;
       if (res16 != nullptr)
         res16_live_ = true;
@@ -599,6 +644,7 @@ void Executor::Combine(float* res, const float* gamma, std::uint32_t n_tokens,
                        s_.router + c.num_experts, c.num_experts + 1,
                        s_.block_out, n_tokens, c.num_experts_used,
                        c.hidden_size, stream_);
+    WriterProject(s_.block_out, n_tokens, c.hidden_size, writer, stream_);
   }
   const bool defer_now = xn_half_ && defer && c.hc_count == 4;
   // A deferring F16 combine only reads the residual: it may stay BF16.

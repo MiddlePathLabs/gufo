@@ -295,7 +295,10 @@ bool Executor::Forward(Session& session, std::span<const std::int32_t> tokens,
   gdn_table_ = session.rollback_table_;
   gdn_layers_ = session.linear_.data();
   control_host_->projection =
-      projection_dirs_ != nullptr && session.projection_enabled_ ? 1u : 0u;
+      (projection_dirs_ != nullptr || writer_basis_ != nullptr) &&
+              session.projection_enabled_
+          ? 1u
+          : 0u;
   // Sparse selection only changes the result once a query can see more
   // than the token budget; every layer of this model shares one ratio.
   const bool sparse = c.compress_ratio > 0 && start_pos + n > c.indexer_top_k;
@@ -740,16 +743,19 @@ bool Executor::ForwardBody(Session& session, std::uint32_t n,
                           l.shexp_gate.type == GgmlType::kQ8_0 &&
                           l.shexp_up.type == GgmlType::kQ8_0;
       Combine(s_.res, l.hc_ffn.norm.f32(), rows, InjectWeights(l.hc_ffn),
-              &l.hc_ffn);
+              &l.hc_ffn, {}, WriterFor(il, WriterSite::kMixer, session));
       mix_next_ = &l.router;
       const bool mixed_ok = HcMix(l.hc_ffn, s_.res, true, s_.mixed, s_.inject,
                                   rows, error_msg, false, no_f32);
       mix_next_ = nullptr;
       // A decode pass's MoE epilogue runs in the next layer's fused mixer
       // when the combine below joins it.
+      // A steered MoE writer stores its epilogue in Moe so the combine
+      // projects block_out: the route a batch takes, bit for bit.
       moe_defer_ok_ = !prefill_phase && next_norm != nullptr &&
                       il + 1 < end_layer &&
-                      FusedMixer(layers[il + 1].hc_attn, rows);
+                      FusedMixer(layers[il + 1].hc_attn, rows) &&
+                      !WriterSteered(il, WriterSite::kFfn);
       const bool moe_ok =
           mixed_ok && Moe(l, s_.mixed, s_.block_out, rows, error_msg);
       moe_defer_ok_ = false;
@@ -764,7 +770,8 @@ bool Executor::ForwardBody(Session& session, std::uint32_t n,
       // next_norm is null before a PLE layer).
       Combine(s_.res, next_norm, rows, next_inject,
               il + 1 < end_layer ? &layers[il + 1].hc_attn : nullptr,
-              ProjectionFor(il, session));
+              ProjectionFor(il, session),
+              WriterFor(il, WriterSite::kFfn, session));
       return true;
     };
     if (skipped != 0) {

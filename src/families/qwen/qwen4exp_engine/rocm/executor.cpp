@@ -1,3 +1,5 @@
+#include <algorithm>
+
 #include "src/families/qwen/qwen4exp_engine/rocm/executor.hpp"
 
 #include "src/families/qwen/qwen4exp_engine/rocm/executor_internal.hpp"
@@ -888,19 +890,28 @@ std::unique_ptr<Executor> Executor::Create(const DeviceModel& model,
   // change, per forward.
   if (options.projection != nullptr && !options.projection->Empty()) {
     const ProjectionVector& v = *options.projection;
+    const bool writer = v.kind == ProjectionKind::kWriter;
+    const std::vector<float>& table = writer ? v.writer_basis : v.directions;
     void* dirs = nullptr;
-    const std::size_t bytes = v.directions.size() * sizeof(float);
+    const std::size_t bytes = table.size() * sizeof(float);
     if (!Check(hipMalloc(&dirs, bytes), "projection directions", error_msg)) {
       return nullptr;
     }
     e->allocations_.push_back(dirs);
-    if (!Check(hipMemcpyAsync(dirs, v.directions.data(), bytes,
-                              hipMemcpyHostToDevice, e->stream_),
+    if (!Check(hipMemcpyAsync(dirs, table.data(), bytes, hipMemcpyHostToDevice,
+                              e->stream_),
                "projection upload", error_msg)) {
       return nullptr;
     }
-    e->projection_dirs_ = static_cast<float*>(dirs);
-    e->projection_scales_ = v.scales;
+    if (writer) {
+      // Writer bases [layers][sites][rank][hidden]; the residual branches
+      // keep a null direction table.
+      e->writer_basis_ = static_cast<float*>(dirs);
+      e->writer_scales_ = v.writer_scales;
+    } else {
+      e->projection_dirs_ = static_cast<float*>(dirs);
+      e->projection_scales_ = v.scales;
+    }
     e->projection_first_ = v.first_layer;
     e->projection_last_ = v.last_layer;
     void* rows = nullptr;

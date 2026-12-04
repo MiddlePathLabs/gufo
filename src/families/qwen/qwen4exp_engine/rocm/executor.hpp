@@ -926,7 +926,8 @@ private:
   void Combine(float* res, const float* gamma, std::uint32_t n_tokens,
                const float* inject_w = nullptr,
                const DeviceMixer* next = nullptr,
-               const ProjectionArgs& proj = {}) const;
+               const ProjectionArgs& proj = {},
+               const WriterProjectionArgs& writer = {}) const;
   /// The projection operands for layer `il`'s FFN/MoE combine in `session`:
   /// a null dir when no vector is loaded, the layer sits outside the steered
   /// range, or its scale is zero. `enable` is the session's control word, so
@@ -935,6 +936,17 @@ private:
   /// The batch-decode counterpart of ProjectionFor: the enable is the
   /// per-row array ForwardBatchImpl fills from each item's session.
   ProjectionArgs ProjectionRowsFor(std::uint32_t il) const;
+  /// Whether a loaded writer projection steers layer `il`'s `site` writer.
+  bool WriterSteered(std::uint32_t il, WriterSite site) const;
+  /// The writer projection operands of layer `il`'s `site` writer (a null
+  /// basis when unsteered), without an enable.
+  WriterProjectionArgs WriterArgs(std::uint32_t il, WriterSite site) const;
+  /// WriterArgs enabled by `session`'s control word (captured graphs reread
+  /// it at execution).
+  WriterProjectionArgs WriterFor(std::uint32_t il, WriterSite site,
+                                 const Session& session) const;
+  /// WriterArgs enabled per row by the batch's mapped enables.
+  WriterProjectionArgs WriterRowsFor(std::uint32_t il, WriterSite site) const;
   /// Whether HcMix runs a decode batch of `m` as one HcMixQ8Fused launch.
   bool FusedMixer(const DeviceMixer& m, std::uint32_t n_tokens) const;
   /// Whether a one-token pass quantizes its down input in the gated launch.
@@ -1519,6 +1531,11 @@ private:
   /// kernels read the device alias `projection_rows_`.
   std::uint32_t* projection_rows_host_{nullptr};
   std::uint32_t* projection_rows_{nullptr};
+  /// Optional writer projection (ProjectionKind::kWriter): device bases
+  /// [layers][kWriterSites][kWriterRank][hidden] and host strengths
+  /// [layers][kWriterSites], over projection_first_..projection_last_.
+  float* writer_basis_{nullptr};
+  std::vector<float> writer_scales_;
   /// Set by Moe when its epilogue is left for the combine that follows.
   mutable bool moe_pending_{false};
   /// A wide prefill layer may keep its residual as BF16 (s_.res16): the
