@@ -32,6 +32,7 @@ if (ENGINE_ENABLE_HIP)
   target_compile_definitions(qwen4_35b_a3b_test_hip INTERFACE ENGINE_ENABLE_HIP=1)
   foreach(name IN ITEMS mtp_ops blaslt_ops hc_mix_ops hc_route_ops gdn_ops
       attention_ops moe_epilogue_ops moe_ids_ops projection_ops routed_wmma_ops
+      writer_projection_ops
       select_ops)
     add_qwen4_35b_a3b_test(${name} qwen4_35b_a3b_test_hip "hip;gpu;gfx1151")
   endforeach()

@@ -1,6 +1,7 @@
 #include "src/models/qwen4_35b_a3b/kernels/rocm/executor.hpp"
 
 #include <algorithm>
+#include <cassert>
 #include <array>
 #include <atomic>
 #include <bit>
@@ -1282,19 +1283,28 @@ std::unique_ptr<Executor> Executor::Create(const DeviceModel& model,
   // change, per forward.
   if (options.projection != nullptr && !options.projection->Empty()) {
     const ProjectionVector& v = *options.projection;
+    const bool writer = v.kind == ProjectionKind::kWriter;
+    const std::vector<float>& table = writer ? v.writer_basis : v.directions;
     void* dirs = nullptr;
-    const std::size_t bytes = v.directions.size() * sizeof(float);
+    const std::size_t bytes = table.size() * sizeof(float);
     if (!Check(hipMalloc(&dirs, bytes), "projection directions", error_msg)) {
       return nullptr;
     }
     e->allocations_.push_back(dirs);
-    if (!Check(hipMemcpyAsync(dirs, v.directions.data(), bytes,
-                              hipMemcpyHostToDevice, e->stream_),
+    if (!Check(hipMemcpyAsync(dirs, table.data(), bytes, hipMemcpyHostToDevice,
+                              e->stream_),
                "projection upload", error_msg)) {
       return nullptr;
     }
-    e->projection_dirs_ = static_cast<float*>(dirs);
-    e->projection_scales_ = v.scales;
+    if (writer) {
+      // Writer bases [layers][sites][rank][hidden]; the residual branches
+      // keep a null direction table.
+      e->writer_basis_ = static_cast<float*>(dirs);
+      e->writer_scales_ = v.writer_scales;
+    } else {
+      e->projection_dirs_ = static_cast<float*>(dirs);
+      e->projection_scales_ = v.scales;
+    }
     e->projection_first_ = v.first_layer;
     e->projection_last_ = v.last_layer;
     void* rows = nullptr;
@@ -2863,9 +2873,46 @@ ProjectionArgs Executor::ProjectionRowsFor(std::uint32_t il) const {
   return p;
 }
 
+bool Executor::WriterSteered(std::uint32_t il, WriterSite site) const {
+  return writer_basis_ != nullptr && il >= projection_first_ &&
+         il <= projection_last_ &&
+         writer_scales_[static_cast<std::size_t>(il) * kWriterSites +
+                        static_cast<std::uint32_t>(site)] != 0.0F;
+}
+
+WriterProjectionArgs Executor::WriterArgs(std::uint32_t il,
+                                          WriterSite site) const {
+  if (!WriterSteered(il, site))
+    return {};
+  WriterProjectionArgs w;
+  w.basis = writer_basis_ + (static_cast<std::size_t>(il) * kWriterSites +
+                             static_cast<std::uint32_t>(site)) *
+                                kWriterRank * config().hidden_size;
+  w.scale = writer_scales_[static_cast<std::size_t>(il) * kWriterSites +
+                           static_cast<std::uint32_t>(site)];
+  return w;
+}
+
+WriterProjectionArgs Executor::WriterFor(std::uint32_t il, WriterSite site,
+                                         const Session& session) const {
+  WriterProjectionArgs w = WriterArgs(il, site);
+  if (w.basis != nullptr)
+    w.enable = &session.control_->projection;
+  return w;
+}
+
+WriterProjectionArgs Executor::WriterRowsFor(std::uint32_t il,
+                                             WriterSite site) const {
+  WriterProjectionArgs w = WriterArgs(il, site);
+  if (w.basis != nullptr)
+    w.enable_rows = projection_rows_;
+  return w;
+}
+
 void Executor::Combine(float* res, const float* gamma, std::uint32_t n_tokens,
                        const float* inject_w, const DeviceMixer* next,
-                       const ProjectionArgs& proj) const {
+                       const ProjectionArgs& proj,
+                       const WriterProjectionArgs& writer) const {
   const Config& c = config();
   inject_fused_ = nullptr;
   const bool moe_vec = std::exchange(moe_vec_pending_, false);
@@ -2873,6 +2920,14 @@ void Executor::Combine(float* res, const float* gamma, std::uint32_t n_tokens,
                          !MatrixRows(n_tokens) && FusedMixer(*next, n_tokens);
   if (moe_vec && !fuse_next)
     PendingMoeEpilogue(n_tokens);
+  // A steered writer's output is projected where it is final: here when
+  // block_out already holds it (every mixer output, and an MoE epilogue that
+  // ran in Moe or just above); a pending F16 epilogue projects inside
+  // HcCombineMoeF16 or right after its fallback store. Steered FFN layers
+  // never leave the epilogue to the next fused mixer (moe_defer_ok_).
+  assert(writer.basis == nullptr || !(moe_vec && fuse_next));
+  if (!moe_pending_)
+    WriterProject(s_.block_out, n_tokens, c.hidden_size, writer, stream_);
   // Wide batches hand the next mixer an F16 norm for its epilogue and the
   // same norm quantized into the tiled Q8 layout for its W8A8 down
   // projection: half the bytes for the combine and the epilogue, and no
@@ -2897,7 +2952,8 @@ void Executor::Combine(float* res, const float* gamma, std::uint32_t n_tokens,
             c.num_experts + 1, c.num_experts_used, s_.inject, inject_parts_,
             gamma, s_.xn_half, s_.xn_q8t, n_tokens, c.hidden_size, c.hc_count,
             c.rms_eps, stream_, deferred ? s_.block_out : nullptr,
-            deferred ? s_.hc_defer_w : nullptr, s_.inject, fused_w, proj)) {
+            deferred ? s_.hc_defer_w : nullptr, s_.inject, fused_w, proj,
+            writer)) {
       inject_fused_ = fused_w;
       return;
     }
@@ -2909,6 +2965,7 @@ void Executor::Combine(float* res, const float* gamma, std::uint32_t n_tokens,
                        s_.router + c.num_experts, c.num_experts + 1,
                        s_.block_out, n_tokens, c.num_experts_used,
                        c.hidden_size, stream_);
+    WriterProject(s_.block_out, n_tokens, c.hidden_size, writer, stream_);
   }
   if (deferred) {
     // Only a fused MoE combine follows a deferring one; settle the update
@@ -4590,7 +4647,10 @@ bool Executor::Forward(Session& session, std::span<const std::int32_t> tokens,
   gdn_table_ = session.rollback_table_;
   gdn_layers_ = session.linear_.data();
   control_host_->projection =
-      projection_dirs_ != nullptr && session.projection_enabled_ ? 1u : 0u;
+      (projection_dirs_ != nullptr || writer_basis_ != nullptr) &&
+              session.projection_enabled_
+          ? 1u
+          : 0u;
   // Sparse selection only changes the result once a query can see more
   // than the token budget; every layer of this model shares one ratio.
   const bool sparse = c.compress_ratio > 0 && start_pos + n > c.indexer_top_k;
@@ -4975,16 +5035,19 @@ bool Executor::ForwardBody(Session& session, std::uint32_t n,
                           l.shexp_gate.type == GgmlType::kQ8_0 &&
                           l.shexp_up.type == GgmlType::kQ8_0;
       Combine(s_.res, l.hc_ffn.norm.f32(), rows, InjectWeights(l.hc_ffn),
-              &l.hc_ffn);
+              &l.hc_ffn, {}, WriterFor(il, WriterSite::kMixer, session));
       mix_next_ = &l.router;
       const bool mixed_ok = HcMix(l.hc_ffn, s_.res, true, s_.mixed, s_.inject,
                                   rows, error_msg, false, no_f32);
       mix_next_ = nullptr;
       // A decode pass's MoE epilogue runs in the next layer's fused mixer
       // when the combine below joins it.
+      // A steered MoE writer stores its epilogue in Moe so the combine
+      // projects block_out: the route a batch takes, bit for bit.
       moe_defer_ok_ = !prefill_phase && next_norm != nullptr &&
                       il + 1 < end_layer &&
-                      FusedMixer(layers[il + 1].hc_attn, rows);
+                      FusedMixer(layers[il + 1].hc_attn, rows) &&
+                      !WriterSteered(il, WriterSite::kFfn);
       const bool moe_ok =
           mixed_ok && Moe(l, s_.mixed, s_.block_out, rows, error_msg);
       moe_defer_ok_ = false;
@@ -4999,7 +5062,8 @@ bool Executor::ForwardBody(Session& session, std::uint32_t n,
       // next_norm is null before a PLE layer).
       Combine(s_.res, next_norm, rows, next_inject,
               il + 1 < end_layer ? &layers[il + 1].hc_attn : nullptr,
-              ProjectionFor(il, session));
+              ProjectionFor(il, session),
+              WriterFor(il, WriterSite::kFfn, session));
       return true;
     };
     if (skipped != 0) {

@@ -59,7 +59,7 @@ public:
   void SetProjection(const ProjectionVector& v) { projection_ = v; }
   void SetProjectionEnabled(bool enabled) { projection_enabled_ = enabled; }
   [[nodiscard]] bool ProjectionLoaded() const noexcept {
-    return !projection_.scales.empty();
+    return !projection_.Empty();
   }
 
 private:
@@ -86,6 +86,10 @@ private:
   void HcCombine(std::span<float> res, std::span<const float> block_out,
                  std::span<const float> inject, const float* proj_dir = nullptr,
                  float proj_scale = 0.0F);
+  /// The writer projection of layer `il`'s `site` output (kWriter files):
+  /// `y <- y - s * B (B^T y)` before the combine, as the GPU routes do.
+  void WriterProject(std::uint32_t il, WriterSite site,
+                     std::span<float> y) const;
   bool Ple(const LayerWeights& l, std::int32_t token, std::span<float> res,
            std::string* error_msg);
   void LinearAttention(const LayerWeights& l, LinearState& s,

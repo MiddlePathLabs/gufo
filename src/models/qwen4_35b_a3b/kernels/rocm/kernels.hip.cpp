@@ -1136,6 +1136,132 @@ __global__ void HcCombineVec4Kernel(
   }
 }
 
+/// Whether a writer projection steers token `t` (uniform per block).
+__device__ __forceinline__ bool WriterSteers(const WriterProjectionArgs& a,
+                                             std::uint32_t t) {
+  return a.basis != nullptr &&
+         (a.enable_rows != nullptr ? a.enable_rows[t] != 0
+                                   : (a.enable != nullptr && *a.enable != 0));
+}
+
+/// WriterProject: one block per row. Both basis dots accumulate in lane
+/// order with explicit FMAs and reduce with BlockSum, so every route that
+/// projects a materialized row (single-session, batch) gives a token the
+/// same bits.
+__global__ void WriterProjectKernel(float* x, std::uint32_t hidden,
+                                    WriterProjectionArgs a) {
+  __shared__ float shared[32];
+  const std::uint32_t t = blockIdx.x;
+  if (!WriterSteers(a, t))
+    return;
+  float* row = x + static_cast<std::size_t>(t) * hidden;
+  const float* b0 = a.basis;
+  const float* b1 = a.basis + hidden;
+  float d0 = 0.0F;
+  float d1 = 0.0F;
+  for (std::uint32_t i = threadIdx.x; i < hidden; i += blockDim.x) {
+    const float v = row[i];
+    d0 = __fmaf_rn(v, b0[i], d0);
+    d1 = __fmaf_rn(v, b1[i], d1);
+  }
+  d0 = BlockSum(d0, shared);
+  d1 = BlockSum(d1, shared);
+  const float k0 = __fmul_rn(d0, a.scale);
+  const float k1 = __fmul_rn(d1, a.scale);
+  for (std::uint32_t i = threadIdx.x; i < hidden; i += blockDim.x) {
+    row[i] = __fmaf_rn(-k1, b1[i], __fmaf_rn(-k0, b0[i], row[i]));
+  }
+}
+
+/// The writer projection of HcCombineMoeF16's fused block output, applied
+/// ahead of it: the block output y is formed as that kernel forms it, its
+/// basis dots reduce, and each stream loses w_s * scale * B (B^T y) with the
+/// stream weights the combine will use. The combine then adds w_s * y.
+__global__ void WriterMoeCorrectF16Kernel(
+    float* res, const __half* expert_out, const float* weights,
+    const float* shared_out, const float* gate, std::uint32_t gate_stride,
+    std::uint32_t used, const float* inject, std::uint32_t inject_parts,
+    std::uint32_t hidden, WriterProjectionArgs a) {
+  constexpr std::uint32_t kStreams = 4;
+  constexpr std::uint32_t kMaxChunks = 3;  // as HcCombineMoeF16Kernel
+  __shared__ float shared[32];
+  const std::uint32_t t = blockIdx.x;
+  if (!WriterSteers(a, t))
+    return;
+  float w[kStreams];
+#pragma unroll
+  for (std::uint32_t s = 0; s < kStreams; ++s) {
+    float logit = 0.0f;
+    for (std::uint32_t p = 0; p < inject_parts; ++p) {
+      logit = __fadd_rn(
+          logit,
+          inject[(static_cast<std::size_t>(t) * kStreams + s) * inject_parts +
+                 p]);
+    }
+    w[s] = 2.0f * SigmoidF(logit / static_cast<float>(kStreams));
+  }
+  const float g = SigmoidF(gate[static_cast<std::size_t>(t) * gate_stride]);
+  const __half* rows = expert_out + static_cast<std::size_t>(t) * used * hidden;
+  const float* b0 = a.basis;
+  const float* b1 = a.basis + hidden;
+  float d0 = 0.0F;
+  float d1 = 0.0F;
+#pragma unroll
+  for (std::uint32_t c = 0; c < kMaxChunks; ++c) {
+    const std::uint32_t i = (c * kThreads + threadIdx.x) * 4;
+    if (i >= hidden)
+      continue;
+    float4 b{0.0F, 0.0F, 0.0F, 0.0F};
+    for (std::uint32_t k = 0; k < used; ++k) {
+      const float wk = weights[t * used + k];
+      const float4 e = Load4(rows + static_cast<std::size_t>(k) * hidden + i);
+      b.x += wk * e.x;
+      b.y += wk * e.y;
+      b.z += wk * e.z;
+      b.w += wk * e.w;
+    }
+    const float4 sh = *reinterpret_cast<const float4*>(
+        shared_out + static_cast<std::size_t>(t) * hidden + i);
+    b.x += g * sh.x;
+    b.y += g * sh.y;
+    b.z += g * sh.z;
+    b.w += g * sh.w;
+    const float4 u = *reinterpret_cast<const float4*>(b0 + i);
+    const float4 v = *reinterpret_cast<const float4*>(b1 + i);
+    d0 = __fmaf_rn(b.w, u.w,
+                   __fmaf_rn(b.z, u.z,
+                             __fmaf_rn(b.y, u.y, __fmaf_rn(b.x, u.x, d0))));
+    d1 = __fmaf_rn(b.w, v.w,
+                   __fmaf_rn(b.z, v.z,
+                             __fmaf_rn(b.y, v.y, __fmaf_rn(b.x, v.x, d1))));
+  }
+  d0 = BlockSum(d0, shared);
+  d1 = BlockSum(d1, shared);
+  const float k0 = __fmul_rn(d0, a.scale);
+  const float k1 = __fmul_rn(d1, a.scale);
+  float* dst = res + static_cast<std::size_t>(t) * kStreams * hidden;
+#pragma unroll
+  for (std::uint32_t c = 0; c < kMaxChunks; ++c) {
+    const std::uint32_t i = (c * kThreads + threadIdx.x) * 4;
+    if (i >= hidden)
+      continue;
+    const float4 u = *reinterpret_cast<const float4*>(b0 + i);
+    const float4 v = *reinterpret_cast<const float4*>(b1 + i);
+    const float4 corr{__fmaf_rn(k1, v.x, __fmul_rn(k0, u.x)),
+                      __fmaf_rn(k1, v.y, __fmul_rn(k0, u.y)),
+                      __fmaf_rn(k1, v.z, __fmul_rn(k0, u.z)),
+                      __fmaf_rn(k1, v.w, __fmul_rn(k0, u.w))};
+#pragma unroll
+    for (std::uint32_t s = 0; s < kStreams; ++s) {
+      auto* p = reinterpret_cast<float4*>(
+          dst + static_cast<std::size_t>(s) * hidden + i);
+      const float4 r = *p;
+      *p = float4{__fmaf_rn(-w[s], corr.x, r.x), __fmaf_rn(-w[s], corr.y, r.y),
+                  __fmaf_rn(-w[s], corr.z, r.z), __fmaf_rn(-w[s], corr.w, r.w)};
+    }
+  }
+}
+
 /// HcCombineVec4Kernel<__half> with the MoE epilogue fused in: the block
 /// output row is formed in registers from the routed experts' F16 rows,
 /// their weights and the gated shared expert (MoeEpilogueVec4Kernel), so the
@@ -7750,6 +7876,14 @@ void HcCombine(float* res, const float* block_out, const float* inject,
                      nullptr, proj);
 }
 
+void WriterProject(float* x, std::uint32_t rows, std::uint32_t hidden,
+                   const WriterProjectionArgs& writer, hipStream_t stream) {
+  if (writer.basis == nullptr || rows == 0)
+    return;
+  hipLaunchKernelGGL(WriterProjectKernel, dim3(rows), dim3(kThreads), 0,
+                     stream, x, hidden, writer);
+}
+
 bool HcCombineQ8_1(float* res, const float* block_out, const float* inject,
                    std::uint32_t inject_parts, const float* gamma, float* xn,
                    void* xn_q8, std::uint32_t n_tokens, std::uint32_t hidden,
@@ -8469,11 +8603,18 @@ bool HcCombineMoeF16(float* res, const __half* expert_out, const float* weights,
                      std::uint32_t streams, float eps, hipStream_t stream,
                      const float* prior_out, const float* prior_w,
                      float* inject_out, const float* inject_w,
-                     const ProjectionArgs& proj) {
+                     const ProjectionArgs& proj,
+                     const WriterProjectionArgs& writer) {
   if (streams != 4 || hidden % 128 != 0 || hidden > 3 * 4 * kThreads ||
       (gamma != nullptr && xn_q8 == nullptr) ||
       (inject_w != nullptr && (gamma == nullptr || prior_out == nullptr))) {
     return false;
+  }
+  if (writer.basis != nullptr) {
+    hipLaunchKernelGGL(WriterMoeCorrectF16Kernel, dim3(n_tokens),
+                       dim3(kThreads), 0, stream, res, expert_out, weights,
+                       shared_out, gate, gate_stride, used, inject,
+                       inject_parts, hidden, writer);
   }
   // The direction table is fixed per executor, so the variant never changes
   // between a graph's capture and its replays.

@@ -166,6 +166,25 @@ struct ProjectionArgs {
   float scale{0.0F};
 };
 
+/// Operands of the optional writer-level projection (projection.hpp,
+/// ProjectionKind::kWriter): a writer output row `y` becomes
+/// `y - scale * B (B^T y)` before any combine injects it into the streams.
+/// `basis` is this writer's B as `rank` rows of [hidden] (rank 2; a rank-1
+/// file has a zero second row). `enable` / `enable_rows` work as in
+/// ProjectionArgs; a null basis or a zero enable leaves the row untouched.
+struct WriterProjectionArgs {
+  const float* basis{nullptr};
+  const std::uint32_t* enable{nullptr};
+  const std::uint32_t* enable_rows{nullptr};
+  float scale{0.0F};
+};
+/// x[t] <- x[t] - scale * B (B^T x[t]) in place over `rows` rows of
+/// `hidden` floats, one block per row: the projected writer output every
+/// combine route then reads (block_out after the mixer output projection or
+/// the MoE epilogue). Nothing is launched for a null basis.
+void WriterProject(float* x, std::uint32_t rows, std::uint32_t hidden,
+                   const WriterProjectionArgs& writer, hipStream_t stream);
+
 /// res[t][s][i] += block_out[t][i] * 2*sigmoid(inject[t][s] / streams), and
 /// when `gamma` is non-null also the next mixer's grouped RMSNorm of the
 /// updated residual into `xn`.
@@ -274,6 +293,10 @@ void HcApplyDeferred(float* res, const float* block_out, const float* w,
 /// (with gamma and `prior_out`) also writes the next mixer's inject partials
 /// to `inject_out`, as HcMixF16Gemm would from the F16 norm; they may
 /// replace this combine's own `inject` logits.
+/// A non-null `writer.basis` projects the fused MoE block output as
+/// WriterProject would: a first launch subtracts each enabled token's
+/// `w_s * scale * B (B^T y)` from its four streams, then the unchanged
+/// combine adds `w_s * y`.
 bool HcCombineMoeF16(
     float* res, const __half* expert_out, const float* weights,
     const float* shared_out, const float* gate, std::uint32_t gate_stride,
@@ -282,7 +305,7 @@ bool HcCombineMoeF16(
     std::uint32_t hidden, std::uint32_t streams, float eps, hipStream_t stream,
     const float* prior_out = nullptr, const float* prior_w = nullptr,
     float* inject_out = nullptr, const float* inject_w = nullptr,
-    const ProjectionArgs& proj = {});
+    const ProjectionArgs& proj = {}, const WriterProjectionArgs& writer = {});
 
 /// x[i] = silu(x[i] * scale), in place over `count` floats.
 void SiluScale(float* x, float scale, std::size_t count, hipStream_t stream);

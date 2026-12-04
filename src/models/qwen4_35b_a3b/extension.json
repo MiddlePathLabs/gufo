@@ -102,7 +102,7 @@
       "providers": [
         "qwen4-35b-a3b-q4"
       ],
-      "help": "Optional llama.cpp control-vector GGUF; projects the residual stream at the steered FFN/MoE combines (off unless a request sets \"projection\": true)"
+      "help": "Optional projection GGUF: a llama.cpp control vector projects the residual stream at the steered FFN/MoE combines; a writer projection (tools/qwen4/convert_projection.py) projects each steered writer's output, as its weight edit would (off unless a request sets \"projection\": true)"
     },
     {
       "name": "--projection-layers",
@@ -113,7 +113,7 @@
       "providers": [
         "qwen4-35b-a3b-q4"
       ],
-      "help": "Steered layer range at the FFN/MoE combine boundary, LO-HI with 1 <= LO <= HI <= L-1 (default: every layer the vector carries)"
+      "help": "Steered layer range, LO-HI with 1 <= LO <= HI <= L-1 (0 <= LO for a writer projection; default: every layer the file carries)"
     },
     {
       "name": "--projection-default-on",

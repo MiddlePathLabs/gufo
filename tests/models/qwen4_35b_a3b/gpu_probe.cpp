@@ -288,8 +288,8 @@ int main(int argc, char** argv) {
   bool projection_loaded = false;
   if (!projection_vector.empty()) {
     std::string warning;
-    if (!q::LoadControlVector(projection_vector, c.num_layers, c.hidden_size,
-                              "qwen4exp", &projection, &error, &warning)) {
+    if (!q::LoadProjection(projection_vector, c.num_layers, c.hidden_size,
+                           "qwen4exp", &projection, &error, &warning)) {
       std::fprintf(stderr, "projection vector failed: %s\n", error.c_str());
       return 1;
     }
