@@ -78,3 +78,53 @@ gate 0, with the weights).
 No Qwen4 direction is published with this model; any vector must be derived
 and measured for it. Its effect, including on safety behavior and factual
 reliability, depends on the direction being meaningful for these weights.
+
+## Runtime writer projection
+
+`--projection-vector` also accepts a writer projection: a weight edit
+`W' = W - s B B^T W` (rank 1 or 2, per residual writer) served at runtime on
+the unmodified GGUF. Each steered writer's output `y` becomes
+`y - s * B (B^T y)` before the combine injects it into the four
+hyper-connection streams, which is exactly what the edited weight would
+write (the streams receive `y` only through scalar weights). The file kind is
+detected from its tensors; `--projection-layers`, `--projection-default-on`,
+the per-request `"projection"` flag and the cache identities work as for the
+residual projection (the disk-cache identity says `writer-projection-v1`).
+
+Writers per layer: the mixer output projection (`linear_attn.out_proj` or
+`self_attn.o_proj`, site `mixer`) and the MoE block (site `ffn`). The FFN
+site projects the combined MoE output `sum_k w_k e_k + sigmoid(g) * sh`,
+which equals editing the shared expert's and all routed experts' `down_proj`
+when they share one basis and strength. The converter refuses a file where
+they differ.
+
+```sh
+python3 tools/qwen4/convert_projection.py edit.safetensors \
+    qwen4-openuncensored-writer.gguf
+```
+
+It reads the `edit.safetensors` OpenUncensored publishes with
+Qwen4-35B-A3B-Uncensored (`<tensor>.B` `[2048, 2]`, `<tensor>.s`): 78 edited
+tensors, layers 8-33, strength 1.5, with the attention, shared and routed
+bases equal within each layer. The GGUF holds `projection.{mixer,ffn}.N`
+F32 `[rank][2048]` and `projection.{mixer,ffn}.N.scale`; the device table
+is `[40][2][2][2048]` F32 (1.3 MiB).
+
+Where the projection runs:
+
+- A writer output already in `block_out` (every mixer output; an MoE
+  epilogue stored by `Moe`, `PendingMoeEpilogue` or the F16 fallback) is
+  projected in place by `WriterProject`, one block per row, before any
+  combine reads it. The plain, Q8_1 and batch combines, the deferred residual
+  update and the fused decode mixer then read the projected row unchanged.
+- The wide prefill's fused MoE combine (`HcCombineMoeF16`) never stores the
+  block output; a first launch subtracts `w_s * s * B (B^T y)` from each
+  stream, then the unchanged combine adds `w_s * y`.
+- A steered layer does not leave its MoE epilogue to the next fused decode
+  mixer (`moe_defer_ok_`): the epilogue is stored and projected first, the
+  route a batch takes, so batched and isolated decode stay bitwise equal.
+
+Off is bitwise identical to a server without the file, decode and wide
+prefill alike (`qwen4_35b_a3b_projection_gate` gates 0a-0c, with the
+weights); `qwen4_35b_a3b_writer_projection_ops_test` checks both kernels
+against a double reference.
