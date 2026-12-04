@@ -44,4 +44,13 @@ if (ENGINE_ENABLE_HIP)
   target_link_libraries(qwen4_35b_a3b_projection_gate PRIVATE
     gufo_qwen_qwen4exp_reference gufo_qwen4_35b_a3b_hip
     gufo_qwen_qwen4exp_engine hip::host)
+  add_executable(qwen4_35b_a3b_writer_projection_ops_test
+    writer_projection_ops_test.cpp)
+  target_link_libraries(qwen4_35b_a3b_writer_projection_ops_test PRIVATE
+    gufo_qwen_qwen4exp_engine hip::host)
+  add_test(NAME qwen4_35b_a3b.writer_projection_ops
+    COMMAND qwen4_35b_a3b_writer_projection_ops_test)
+  set_tests_properties(qwen4_35b_a3b.writer_projection_ops PROPERTIES
+    LABELS "qwen4_35b_a3b;hip;gpu;gfx1151")
+  add_dependencies(qwen4_35b_a3b_tests qwen4_35b_a3b_writer_projection_ops_test)
 endif()

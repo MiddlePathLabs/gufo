@@ -166,6 +166,35 @@ void ReferenceModel::HcCombine(std::span<float> res,
   }
 }
 
+void ReferenceModel::WriterProject(std::uint32_t il, WriterSite site,
+                                   std::span<float> y) const {
+  if (!projection_enabled_)
+    return;
+  const float scale = projection_.WriterScale(il, site);
+  if (scale == 0.0F)
+    return;
+  // y <- y - s * B (B^T y), double-accumulated dots.
+  const std::uint32_t hidden = c_.hidden_size;
+  const float* basis =
+      projection_.writer_basis.data() + projection_.WriterOffset(il, site);
+  float k[kWriterRank];
+  for (std::uint32_t r = 0; r < kWriterRank; ++r) {
+    double dot = 0.0;
+    for (std::uint32_t i = 0; i < hidden; ++i) {
+      const float b = basis[static_cast<std::size_t>(r) * hidden + i];
+      dot += static_cast<double>(y[i]) * static_cast<double>(b);
+    }
+    k[r] = static_cast<float>(dot) * scale;
+  }
+  for (std::uint32_t i = 0; i < hidden; ++i) {
+    float v = y[i];
+    for (std::uint32_t r = 0; r < kWriterRank; ++r) {
+      v = std::fma(-k[r], basis[static_cast<std::size_t>(r) * hidden + i], v);
+    }
+    y[i] = v;
+  }
+}
+
 bool ReferenceModel::Ple(const LayerWeights& l, std::int32_t token,
                          std::span<float> res, std::string* error_msg) {
   const std::uint32_t hc_dim = c_.HcDim();
@@ -623,8 +652,10 @@ bool ReferenceModel::Step(std::int32_t token, std::span<float> logits,
     // the write; the attention boundary never does.
     const float* proj_dir = nullptr;
     float proj_scale = 0.0F;
-    if (projection_enabled_ && il >= projection_.first_layer &&
-        il <= projection_.last_layer && projection_.scales[il] != 0.0F) {
+    if (projection_enabled_ &&
+        projection_.kind == ProjectionKind::kResidual &&
+        il >= projection_.first_layer && il <= projection_.last_layer &&
+        projection_.scales[il] != 0.0F) {
       proj_dir =
           projection_.directions.data() + static_cast<std::size_t>(il) * hidden;
       proj_scale = projection_.scales[il];
@@ -635,10 +666,12 @@ bool ReferenceModel::Step(std::int32_t token, std::span<float> logits,
     } else {
       Attention(l, attention_[il], mixed, position_, block_out);
     }
+    WriterProject(il, WriterSite::kMixer, block_out);
     HcCombine(res, block_out, inject);
 
     HcMix(l.hc_ffn, res, mixed, inject);
     Moe(l, mixed, block_out);
+    WriterProject(il, WriterSite::kFfn, block_out);
     HcCombine(res, block_out, inject, proj_dir, proj_scale);
   }
   if (!hc_out.empty()) {
