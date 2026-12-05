@@ -603,6 +603,23 @@ __device__ __forceinline__ void StoreRes4(std::uint16_t* p, float4 v) {
                                        Bf16Bits(v.z) | (Bf16Bits(v.w) << 16)};
 }
 
+/// One direction-dot and square order for every steered combine. Each
+/// thread meets the same elements of a stream in the same order in
+/// HcCombineVec4Kernel and HcCombineMoeF16Kernel, so pinning the per-float4
+/// terms and their accumulation keeps the deferred MoE route bit-identical
+/// to the separate-store route, as the unsteered square sums are.
+__device__ __forceinline__ float ProjectionDot4(float4 v, float4 d) {
+  return __fmaf_rn(
+      v.w, d.w, __fmaf_rn(v.z, d.z, __fmaf_rn(v.y, d.y, __fmul_rn(v.x, d.x))));
+}
+
+__device__ __forceinline__ float ProjectionSquares4(float4 n, float ss) {
+  ss = __fmaf_rn(n.x, n.x, ss);
+  ss = __fmaf_rn(n.y, n.y, ss);
+  ss = __fmaf_rn(n.z, n.z, ss);
+  return __fmaf_rn(n.w, n.w, ss);
+}
+
 /// The steering scale of block output row `src` for thread `tx` of a
 /// kThreads part of a block (SteerRowScale: SteerKernel's order, through the
 /// part's kThreads floats `partial`). `width` 0 (a part past the last token)
