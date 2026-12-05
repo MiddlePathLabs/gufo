@@ -26,6 +26,7 @@
 #include "src/families/qwen/qwen4exp_model/ngram.hpp"
 #include "src/families/qwen/qwen4exp_model/projection.hpp"
 #include "src/families/qwen/qwen4exp_model/weights.hpp"
+#include "src/models/qwen4_35b_a3b/kernels/rocm/model_ops.hpp"
 
 namespace q = gufo::models::qwen4exp;
 namespace rocm = q::rocm;
@@ -159,6 +160,7 @@ int main(int argc, char** argv) {
   }
   const auto create_executor = [&](const q::ProjectionVector* vector) {
     rocm::Executor::Options options;
+    options.ops = &gufo::models::qwen4_35b_a3b::rocm::Ops();
     // One pass covers the long prompt of gates 0c and 3 (wide routes need
     // at least 96 rows).
     options.max_batch = 512;
