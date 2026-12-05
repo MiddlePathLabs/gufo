@@ -84,4 +84,5 @@ target_link_libraries(gufo_qwen_qwen4exp_engine PUBLIC
   gufo_compare
   hip::host
   roc::hipblas
-  roc::hipblaslt)
+  roc::hipblaslt
+  PRIVATE gufo_ext_runtime)
