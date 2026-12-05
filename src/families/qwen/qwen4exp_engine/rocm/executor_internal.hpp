@@ -37,6 +37,26 @@
 #include "src/families/qwen/qwen4exp_mmq/qwen4exp_mmq.h"
 
 namespace gufo::models::qwen4exp::rocm {
+
+/// Charges the enclosing scope's wall time to a sequence's n-gram gather
+/// wait, so request metrics show how long execution blocked on table reads.
+class GatherWaitTimer {
+public:
+  explicit GatherWaitTimer(NgramCounters& counters) noexcept
+      : counters_(counters), start_(std::chrono::steady_clock::now()) {}
+  GatherWaitTimer(const GatherWaitTimer&) = delete;
+  GatherWaitTimer& operator=(const GatherWaitTimer&) = delete;
+  ~GatherWaitTimer() {
+    counters_.AddGatherWait(static_cast<std::uint64_t>(
+        std::chrono::duration_cast<std::chrono::nanoseconds>(
+            std::chrono::steady_clock::now() - start_)
+            .count()));
+  }
+
+private:
+  NgramCounters& counters_;
+  std::chrono::steady_clock::time_point start_;
+};
 namespace executor_detail {
 
 using core::GgmlType;

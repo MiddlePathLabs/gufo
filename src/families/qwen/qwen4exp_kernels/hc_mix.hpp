@@ -39,6 +39,10 @@ constexpr bool HcMixTakesC12(const Geometry& g) {
 /// zero enable, keeps the kernel on exactly today's arithmetic.
 struct ProjectionArgs {
   const float* dir{nullptr};
+  const std::uint32_t* enable{nullptr};
+  const std::uint32_t* enable_rows{nullptr};
+  float scale{0.0F};
+};
 
 /// Operands of HcMixQ8Fused: the decode combine HcCombineQ8_1 would run
 /// (res, block_out, inject, gamma, xn, xn_q8), the next mixer's Q8_0
