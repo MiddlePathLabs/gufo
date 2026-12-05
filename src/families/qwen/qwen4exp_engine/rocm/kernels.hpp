@@ -157,11 +157,6 @@ void HcMixEpilogueVec4F16(const __half* xn, const float* gate,
                           std::uint32_t n_tokens, std::uint32_t hidden,
                           hipStream_t stream);
 
-  const std::uint32_t* enable{nullptr};
-  const std::uint32_t* enable_rows{nullptr};
-  float scale{0.0F};
-};
-
 /// res[t][s][i] += block_out[t][i] * 2*sigmoid(inject[t][s] / streams), and
 /// when `gamma` is non-null also the next mixer's grouped RMSNorm of the
 /// updated residual into `xn`.
