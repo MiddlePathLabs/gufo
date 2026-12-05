@@ -22,6 +22,7 @@
 #include "src/families/qwen/qwen4exp_model/ngram.hpp"
 #include "src/families/qwen/qwen4exp_model/projection.hpp"
 #include "src/families/qwen/qwen4exp_model/weights.hpp"
+#include "src/models/qwen38_flash_next/kernels/rocm/model_ops.hpp"
 
 namespace q = gufo::models::qwen4exp;
 namespace rocm = q::rocm;
@@ -155,6 +156,7 @@ int main(int argc, char** argv) {
   }
   const auto create_executor = [&](const q::ProjectionVector* vector) {
     rocm::Executor::Options options;
+    options.ops = &gufo::models::qwen38_flash_next::rocm::Ops();
     options.max_batch = 64;
     options.max_context = context;
     options.max_logit_rows = 8;
