@@ -359,3 +359,21 @@ The runs used built-in MTP and the gufo-org Q4_K_M DFlash2 drafter on UD-Q4_K_XL
 | AntiSlop whole | 208.4 (−0.1%) | 598.3 (+1.7%) | 1180.9 (+2.5%) | 17.93 (+0.62) | 9.74 (−0.02) | 82/90 (91.1%) | 7.09 (+0.11) | 100/102 (98.0%) |
 
 Paired in each leg, whole minus stripped Elia was +3.3% and +3.1% of prefill at 4,096 tokens, +0.84 and +0.87 ms/token in AR, +0.23 in MTP in both legs and +0.23 and +0.17 in DFlash2. For AntiSlop it was +2.1% and +1.7%, +0.38 and +0.49, −0.10 and −0.03, and +0.05 and +0.09. Each selection returned the same choices, top-5 logprobs included, in both legs and all three modes. AntiSlop kept stock's greedy tokens on this prompt and changed the top-5 logprobs.
+
+## DFlash2 at 32K and 128K prompts (fork, writer projection on)
+
+As of December 6, 2026, on Strix Halo, measured on this fork's own DFlash2
+port before upstream's version (#1660) replaced it: UD-Q4_K_XL, one user, 256
+generated tokens, thinking off, writer projection on, two runs per mode
+(outputs identical, repeats within 1 %). Decode tokens/s:
+
+| Prompt | MTP 32K | DFlash2 32K | MTP 128K | DFlash2 128K |
+| --- | ---: | ---: | ---: | ---: |
+| Code (engine sources) | 95.9 | 101.6 | 101.3 | 112.5 |
+| Prose (model docs summary) | 76.0 | 72.5 | 79.2 | 74.3 |
+| Both | 84.8 | 84.6 | 88.9 | 89.5 |
+
+On prose that port's DFlash2 accepted more of what it drafted but drafted
+less per cycle, so it got fewer tokens accepted per request than MTP. The
+upstream implementation above gains on summaries at 30K and 56K; these rows
+have not been repeated on it.
