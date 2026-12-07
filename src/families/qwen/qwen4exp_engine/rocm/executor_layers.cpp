@@ -460,7 +460,11 @@ bool Executor::GatedExperts(const DeviceTensor& a, const DeviceTensor& b,
     }
     return true;
   }
-  if (!ExpertMatrixRows(n_tokens) && same_shape) {
+  // The paired vector entry does not decode Q6_K (UD-Q6_K_XL's gate and up
+  // experts, kept native since Q6_K routed experts stopped being re-encoded
+  // as Q8_0); those take the two single-matrix calls below.
+  if (!ExpertMatrixRows(n_tokens) && same_shape &&
+      a.type != GgmlType::kQ6_K) {
     if (qwen4exp_mmq_moe_vec(
             static_cast<int>(a.type), a.data, x, ids, out,
             static_cast<int>(a.rows), static_cast<int>(a.cols),
