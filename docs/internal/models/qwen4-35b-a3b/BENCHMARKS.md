@@ -189,3 +189,56 @@ On prose that port's DFlash2 accepted more of what it drafted but drafted
 less per cycle, so it got fewer tokens accepted per request than MTP. The
 upstream implementation above gains on summaries at 30K and 56K; these rows
 have not been repeated on it.
+
+## Updated Unsloth MTP head against DFlash2 (fork)
+
+As of December 7, 2026, on Strix Halo, binary c28654ad, UD-Q4_K_XL, one user
+at a time on a 4-session server with a 131,072-token context, 256 generated
+tokens, thinking off, greedy, prompt cache off, `--speculative mtp` or
+`--speculative dflash2 --dflash-model model.safetensors` (RadixArk's checkpoint,
+quantized at startup). Unsloth updated the built-in MTP head on December 7;
+the "old" head is the December 4 release (revision 85a51187), the "new" one
+was grafted into a copy of the shard with Unsloth's `MTP/graft_mtp.py`
+(sha256 df7f699d…). Prompts: engine sources with a "write GoogleTest tests"
+task (code) and the model docs with a 700-word summary task (prose), cut to
+about 8K, 32K and 126K tokens and frozen once. Two runs per cell, in the order
+old, new, DFlash2, DFlash2, new, old; repeats agree within 1.3 %, and every
+configuration wrote identical text for each prompt. Decode tokens/s, with the
+share of drafted tokens accepted in brackets. Writer projection on (the live
+config):
+
+| Prompt | MTP old | MTP new | New against old | DFlash2 | DFlash2 against new MTP |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 8K code | 104.2 (67 %) | 127.1 (67 %) | +22 % | 118.7 (69 %) | −7 % |
+| 8K prose | 87.2 (66 %) | 89.6 (49 %) | +3 % | 88.1 (67 %) | −2 % |
+| 32K code | 115.8 (73 %) | 136.0 (70 %) | +18 % | 126.5 (73 %) | −7 % |
+| 32K prose | 86.9 (68 %) | 91.7 (62 %) | +6 % | 86.0 (69 %) | −6 % |
+| 128K code | 106.6 (61 %) | 124.6 (61 %) | +17 % | 115.1 (63 %) | −8 % |
+| 128K prose | 82.7 (63 %) | 87.8 (61 %) | +6 % | 79.7 (62 %) | −9 % |
+| Pooled 8K / 32K / 128K | 95.7 / 101.4 / 94.7 | 108.4 / 113.9 / 106.2 | +13 / +12 / +12 % | 103.4 / 106.3 / 97.4 | −5 / −7 / −8 % |
+
+With the projection off the new head is +12 to +14 % pooled over the old at
+every depth, and DFlash2 is −1 % (8K), −9 % (32K) and −6 % (128K) against it
+(128K code is nearly level, 129.2 against 131.6; prose is 12 to 14 % lower at 32K and 128K, 4 % higher at 8K).
+
+The new head's acceptance ratio is lower (it drafts deeper, so more of its
+extra drafts are rejected) but it lands more tokens per step. Against the old
+head DFlash2 still wins on code (+14 %, +9 %, +8 % at 8K, 32K and 128K) and is
+level on prose (+1 %, −1 %, −4 %), which matches the earlier comparisons; the
+old head was the baseline that made DFlash2 look ahead. Time to first token is
+the same in all modes (2.4 s at 8K, 10.5 s at 32K, 44 to 46 s at 128K).
+
+Concurrent users, projection on, 8K code and prose prompts, 384 tokens each,
+two repeats in each of two server runs per cell. "Span" is the tokens of all users over the window from
+the first decode start to the last finish; "sum" adds each user's own decode
+rate, which overstates throughput when decoding does not fully overlap:
+
+| Users | MTP new sum | MTP new span | DFlash2 sum | DFlash2 span |
+| ---: | ---: | ---: | ---: | ---: |
+| 2 | 147.7 | 127.7 | 158.6 | 127.4 |
+| 4 | 199.3 | 159.3 | 211.7 | 154.2 |
+
+DFlash2 shows no aggregate gain at two or four users. Scripts and raw rows:
+`qwen4-dflash2-benchmark/run_head_ab.sh`, `measure_matrix.py`,
+`summarize_head_ab.py`, `head-ab-QevfqN/`. The earlier fork-only sections
+above compared against the old head.
