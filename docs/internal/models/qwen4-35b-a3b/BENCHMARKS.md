@@ -452,3 +452,21 @@ spread seen on main (128K 2,975–3,100).
 
 The encoder is shared: see the [27B page](../qwen3.8-27b/BENCHMARKS.md#image-encoding-december-26-2026)
 for its times and for the time to the first token with UD-Q4_K_XL and UD-Q8_K_XL.
+
+## DFlash2 at 32K and 128K prompts (fork, writer projection on)
+
+As of December 6, 2026, on Strix Halo, measured on this fork's own DFlash2
+port before upstream's version (#1660) replaced it: UD-Q4_K_XL, one user, 256
+generated tokens, thinking off, writer projection on, two runs per mode
+(outputs identical, repeats within 1 %). Decode tokens/s:
+
+| Prompt | MTP 32K | DFlash2 32K | MTP 128K | DFlash2 128K |
+| --- | ---: | ---: | ---: | ---: |
+| Code (engine sources) | 95.9 | 101.6 | 101.3 | 112.5 |
+| Prose (model docs summary) | 76.0 | 72.5 | 79.2 | 74.3 |
+| Both | 84.8 | 84.6 | 88.9 | 89.5 |
+
+On prose that port's DFlash2 accepted more of what it drafted but drafted
+less per cycle, so it got fewer tokens accepted per request than MTP. The
+upstream implementation above gains on summaries at 30K and 56K; these rows
+have not been repeated on it.
