@@ -181,7 +181,7 @@ void TestMoeCorrection() {
                             d_gate.p, 1, kUsed, d_inject.p, 1, nullptr,
                             nullptr, nullptr, kTokens, kHidden, kStreams,
                             1e-6F, nullptr, nullptr, nullptr, nullptr, nullptr,
-                            {}, w))
+                            nullptr, false, {}, w))
       throw std::runtime_error("HcCombineMoeF16 rejected");
     return d_res.Read(res.size());
   };
