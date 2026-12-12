@@ -5904,9 +5904,11 @@ void StockChargesMeetAFixedBudget() {
 #if defined(__linux__) && defined(__x86_64__) && defined(__GLIBCXX__) && \
     _GLIBCXX_USE_CXX11_ABI && !defined(_GLIBCXX_DEBUG) &&                \
     __SIZEOF_POINTER__ == 8
-  assert(runner->ledger->Snapshot().ram_bytes == 69'547);
+  // The fork's retention and handle metadata charge 1,352 more stock bytes
+  // than upstream's 69,547, so the reservation shrinks by as much.
+  assert(runner->ledger->Snapshot().ram_bytes == 70'899);
   pressure =
-      runner->ledger->Reserve(cache::ResourceCategory::kMetadata, 4'121'324)
+      runner->ledger->Reserve(cache::ResourceCategory::kMetadata, 4'119'972)
           .Convert();
 #endif
   (void)lease->Commit({}, {}, frontier);
