@@ -969,7 +969,7 @@ void HandlesPinRetainedCheckpoints() {
   // A from handle prefers that checkpoint over a deeper one and still
   // restores the exact prefix.
   auto reused = cache.Acquire(prompt, {}, {}, true, 0, true, true, 0, nullptr,
-                              {}, 0, nullptr, true, false, "agent-a");
+                              {}, 0, nullptr, true, {}, false, "agent-a");
   assert(reused->cache_hit() && reused->cached_tokens() == prompt.size());
   assert(cache.DropHandle("agent-a"));
   assert(!cache.ResolveHandle("agent-a"));
@@ -1066,17 +1066,17 @@ void CacheFromReportsOutcome() {
     (void)lease->Commit({}, {}, prompt);
   }
   auto used = cache.Acquire(prompt, {}, {}, true, 0, true, true, 0, nullptr, {},
-                            0, nullptr, true, false, "base");
+                            0, nullptr, true, {}, false, "base");
   assert(used->cache_hit());
   assert(used->lookup().cache_from_status == "used");
   used->Invalidate();
   const std::vector<TextRunnerToken> other{1, 2, 9};
   auto diverged = cache.Acquire(other, {}, {}, true, 0, true, true, 0, nullptr,
-                                {}, 0, nullptr, true, false, "base");
+                                {}, 0, nullptr, true, {}, false, "base");
   assert(diverged->lookup().cache_from_status == "not_prefix");
   diverged->Invalidate();
   auto missing = cache.Acquire(prompt, {}, {}, true, 0, true, true, 0, nullptr,
-                               {}, 0, nullptr, true, false, "absent");
+                               {}, 0, nullptr, true, {}, false, "absent");
   assert(missing->lookup().cache_from_status == "missing");
   missing->Invalidate();
 }
