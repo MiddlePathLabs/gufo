@@ -1319,8 +1319,10 @@ InferenceBackend::Result InferenceBackend::chat(
   if (state == nullptr) {
     return {};
   }
-  return impl_->Chat(state, request, state->Admit(request.lora), max_tokens,
-                     sampling_config, is_cancelled, on_token);
+  return impl_->Chat(state,
+                     ApplyProjectionDefault(request, impl_->projection_default),
+                     state->Admit(request.lora), max_tokens, sampling_config,
+                     is_cancelled, on_token);
 }
 
 InferenceBackend::Result InferenceBackend::Impl::Chat(
@@ -1330,14 +1332,12 @@ InferenceBackend::Result InferenceBackend::Impl::Chat(
     const CancellationCheck& is_cancelled, const TokenCallback& on_token) {
   const auto request_start = Clock::now();
   auto effective_sampling = sampling_config;
-  // Resolve the server-level default once, so the capability check, the
-  // prompt-cache identity and the scheduled request all see the same
-  // explicit value.
-  const auto defaulted =
-      ApplyProjectionDefault(request, impl_->projection_default);
-  auto constrained = ConstrainChatRequest(defaulted, state->scheduler->runner(),
+  // `request` already carries the server-level projection default
+  // (ApplyProjectionDefault in chat and start_chat), so the capability check,
+  // the prompt-cache identity and the scheduled request see one value.
+  auto constrained = ConstrainChatRequest(request, state->scheduler->runner(),
                                           &effective_sampling);
-  const auto& effective_request = constrained ? *constrained : defaulted;
+  const auto& effective_request = constrained ? *constrained : request;
   RequireProjectionSupport(effective_request, state->scheduler->runner());
   auto prompt = state->scheduler->runner().PreparePrompt(effective_request);
   if (!prompt.has_value() || prompt->tokens.empty()) {
@@ -1434,7 +1434,7 @@ InferenceBackend::start_chat(const ChatRequest& request, std::size_t max_tokens,
     // As the generic fallback, prepare again when waited, keeping the
     // selection admitted now.
     return std::make_shared<Impl::DeferredChat>(
-        [state, request, max_tokens, sampling_config,
+        [state, request = defaulted, max_tokens, sampling_config,
          selection = std::move(selection)](const TokenCallback& on_token,
                                            const CancellationCheck& cancelled) {
           return Impl::Chat(state, request, selection, max_tokens,
