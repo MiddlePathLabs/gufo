@@ -1135,7 +1135,7 @@ std::vector<std::pair<std::string_view, std::size_t>> CapabilityFields(
                multi_token_decode, batched_multi_token_decode,
                batched_multi_token_decode_max_width, prefix_reuse,
                in_pass_checkpoint, partial_prefill_retention, prefill_rollback,
-               prefill_alignment, max_in_pass_checkpoints,
+               runtime_projection, prefill_alignment, max_in_pass_checkpoints,
                constrained_multi_token_decode] = capabilities;
   return {{"supports_vision", supports_vision},
           {"incremental_prefill", incremental_prefill},
@@ -1149,6 +1149,7 @@ std::vector<std::pair<std::string_view, std::size_t>> CapabilityFields(
           {"in_pass_checkpoint", in_pass_checkpoint},
           {"partial_prefill_retention", partial_prefill_retention},
           {"prefill_rollback", prefill_rollback},
+          {"runtime_projection", runtime_projection},
           {"prefill_alignment", prefill_alignment},
           {"max_in_pass_checkpoints", max_in_pass_checkpoints},
           {"constrained_multi_token_decode", constrained_multi_token_decode}};
@@ -1156,7 +1157,8 @@ std::vector<std::pair<std::string_view, std::size_t>> CapabilityFields(
 
 /// Capabilities TP2 turns off because rank 1 cannot mirror them yet. Each is
 /// a way a TP2 pair falls behind one host; closing one removes it here.
-constexpr std::array<std::string_view, 3> kTp2CapabilityGaps{
+constexpr std::array<std::string_view, 4> kTp2CapabilityGaps{
+    "runtime_projection",  // the request opt-in: rank 1 runs unsteered
     "in_pass_checkpoint",  // PrefillThrough: an in-pass prompt checkpoint
     "prefill_rollback",    // a prefill interrupted mid-pass and rolled back
     "constrained_multi_token_decode",  // unplanned grammar-forced runs
@@ -1307,6 +1309,7 @@ int main(int argc, char** argv) {
         .in_pass_checkpoint = true,
         .partial_prefill_retention = true,
         .prefill_rollback = true,
+        .runtime_projection = true,
         .prefill_alignment = 4,
         .max_in_pass_checkpoints = 3,
         .constrained_multi_token_decode = true,

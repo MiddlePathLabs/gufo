@@ -1502,6 +1502,8 @@ TextRunnerDescriptor TpMirroredRunner::Descriptor() const {
   // multi_token_decode, DecodeStep here runs one token at a time (mirroring
   // each Advance), so the pair does not offer it.
   descriptor.capabilities.constrained_multi_token_decode = false;
+  // A request's projection opt-in does not reach rank 1.
+  descriptor.capabilities.runtime_projection = false;
   return descriptor;
 }
 
