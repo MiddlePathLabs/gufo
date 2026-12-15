@@ -68,6 +68,7 @@ TEST_CASE("WrapperReportsRunnerCapabilities") {
       .in_pass_checkpoint = true,
       .partial_prefill_retention = true,
       .prefill_rollback = true,
+      .runtime_projection = true,
       .prefill_alignment = 4,
       .max_in_pass_checkpoints = 3,
       .constrained_multi_token_decode = true,
