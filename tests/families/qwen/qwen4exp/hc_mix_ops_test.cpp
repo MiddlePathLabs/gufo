@@ -422,7 +422,7 @@ void CheckFusedDecodeMixer(std::uint32_t tokens, bool with_inject,
     // HcCombineQ8_1/SiluScaleQ8_1 sequence used by the original fused test.
     q::HcCombine(ref.res.get(), d_block_out.get(), d_inject.get(), parts,
                  d_gamma.get(), ref.xn.get(), tokens, kHidden, kStreams, kEps,
-                 nullptr, true, projection);
+                 nullptr, true, {}, projection);
     if (qwen4exp_mmq_quantize_q8_1(ref.xn.get(), ref.xn_q8.get(), tokens, kDim,
                               nullptr) != 0 ||
         qwen4exp_mmq_q8_0_dense_vec_preq(
@@ -448,7 +448,7 @@ void CheckFusedDecodeMixer(std::uint32_t tokens, bool with_inject,
     if (!q::HcCombineQ8_1(ref.res.get(), d_block_out.get(), d_inject.get(),
                           parts, d_gamma.get(), ref.xn.get(), ref.xn_q8.get(),
                           tokens, kHidden, kStreams, kEps, nullptr,
-                          projection) ||
+                          {}, projection) ||
         qwen4exp_mmq_q8_0_dense_vec_preq(
             d_down.get(), nullptr, ref.xn_q8.get(), ref.lo.get(), kRank,
             static_cast<int>(tokens), kDim, nullptr) != 0 ||
