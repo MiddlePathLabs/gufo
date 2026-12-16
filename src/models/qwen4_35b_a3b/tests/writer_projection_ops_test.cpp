@@ -4,6 +4,7 @@
 #include <hip/hip_fp16.h>
 #include <hip/hip_runtime.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -175,18 +176,30 @@ void TestMoeCorrection() {
   writer.basis = d_basis.p;
   writer.enable_rows = d_rows.p;
   writer.scale = kScale;
-  const auto run = [&](const q::WriterProjectionArgs& w) {
+  const auto run = [&](const q::WriterProjectionArgs& w,
+                       const __half* expert_rows, std::size_t stride) {
     Device<float> d_res(res);
-    if (!q::HcCombineMoeF16(d_res.p, d_experts.p, d_weights.p, d_shared.p,
+    if (!q::HcCombineMoeF16(d_res.p, expert_rows, d_weights.p, d_shared.p,
                             d_gate.p, 1, kUsed, d_inject.p, 1, nullptr,
                             nullptr, nullptr, kTokens, kHidden, kStreams,
                             1e-6F, nullptr, nullptr, nullptr, nullptr, nullptr,
-                            nullptr, false, {}, w))
+                            nullptr, false, {}, 0, stride, {}, w))
       throw std::runtime_error("HcCombineMoeF16 rejected");
     return d_res.Read(res.size());
   };
-  const auto plain = run({});
-  const auto steered = run(writer);
+  const auto plain = run({}, d_experts.p, 0);
+  const auto steered = run(writer, d_experts.p, 0);
+  // Prompt passes pad their expert rows; the padding is never read.
+  constexpr std::size_t kStride = kHidden + 128;
+  std::vector<__half> padded(kTokens * kUsed * kStride, __float2half(100.0F));
+  for (std::size_t e = 0; e < std::size_t{kTokens} * kUsed; ++e)
+    std::copy_n(experts.data() + e * kHidden, kHidden,
+                padded.data() + e * kStride);
+  Device<__half> d_padded(padded);
+  const auto strided = run(writer, d_padded.p, kStride);
+  Check(std::memcmp(strided.data(), steered.data(),
+                    steered.size() * sizeof(float)) == 0,
+        "padded expert rows project bit-identically");
   double worst = 0;
   bool untouched = true;
   for (std::uint32_t t = 0; t < kTokens; ++t) {
