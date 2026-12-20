@@ -31,6 +31,7 @@ models.
 | `nemochonk_runner.cpp`, `nemochonk_cache_adapter.*` | Text runner, sampling defaults, prompt snapshots and in-pass checkpoints |
 | `text/` | Tokenizer, chat template, tool dialect |
 | `vision/` | Image decode and preprocessing, Pixtral encoder, image caches |
+| `nemochonk_projection.*`, `hip/nemochonk_project_rows.*` | Runtime branch-output projection: loader and kernel |
 
 ## Prompt passes
 
@@ -126,6 +127,50 @@ the loader narrows back exactly).
 - The cache identity covers each image's position, grid and bytes' SHA-256
   after the mmproj's GGUF identity. Encoder rows are cached by digest
   (256 MiB) and encoded outside the engine lock on their own stream.
+
+## Runtime branch-output projection
+
+`--projection-vector FILE.gguf` (serve only) loads F32 tensors
+`projection.mixer.N` and `projection.ffn.N` for trunk blocks `0..39`, each
+`ne = [3072, R]` with `1 <= R <= 4` columns. Each column's norm becomes its
+scale `s_k` and the column is normalized to `v_k`. For a steered request, the
+branch's output row `y` in `sc.upd` is replaced by
+`y - sum_k s_k (y . v_k) v_k`, with every dot taken on the incoming row, just
+before `HcWrite*` adds it into the three residual streams
+(`Engine::ProjectBranch`, called for the mixer and the FFN of every block).
+
+Every dense writer of a block reaches the streams only through those two rows,
+so with an orthonormal basis `B` this serves the writer edit
+`W' = W - B diag(s) B^T W` on `attn_output`, `ffn_down`, `ffn_down_shexp` and
+`ffn_latent_up` at once, without editing the GGUF. The routed experts work in
+the 768-wide latent space and reach the streams through `ffn_latent_up`, so
+the MXFP4 experts are untouched and the edit survives any requantization of
+them. OpenUncensored's NemoChonk-Nano-95B-A7B-Uncensored edit is exactly that:
+rank 3, `s = 1.15`, on blocks 8-35.
+`tools/nemochonk/convert_projection.py` converts its `abliteration_edit.safetensors`
+(or the same values keyed by checkpoint layer, with `--params params.json`)
+into this format and refuses a basis that is not orthonormal.
+`--projection-layers LO-HI` restricts the steered blocks.
+
+Requests opt in with `"projection": true`, as on Flash-Next, Qwen3.8-27B,
+Inkling 2 and Qwen4. Unsteered rows launch nothing extra: a prompt pass or a
+single-session decode passes its session's own lambda, and a `LanesPass`
+passes one lambda per row, so steered and unsteered sessions share a batch and
+an unsteered row keeps its exact bits. The MTP head is not projected: its
+drafts are verified by the projected trunk, so accepted tokens are the trunk's
+either way. While a vector is loaded, every prompt's cache identity is the
+request's projection state (in `NemoChonkPromptContext`, with its images) and the durable
+identity carries the vector's SHA-256 and steered range.
+
+Checks (December 20, 2026, UD-Q4_K_XL with the MTP sidecar, Strix Halo):
+
+| Check | Result |
+| --- | --- |
+| `nemochonk_nano_project_rows_test` against a float64 reference | max relative error 1.0e-07 |
+| Vector loaded, projection off, against the same build with no vector | 4/4 answers byte-identical |
+| `nemochonk_nano_batch_check --steer 1,0,1,1,0,0,1,0` (8 sessions, mixed) | batched == serial, drafts and verification identical |
+| Prompt logits, projection off twice against on | off stable, on differs |
+| Refusal eval, 100 harmful prompts, off / on | see `orca-dev/research/refusal-eval-nemochonk-20261220/` |
 
 ## Memory
 

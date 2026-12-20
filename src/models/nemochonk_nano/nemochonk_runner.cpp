@@ -93,6 +93,11 @@ public:
   void SetCancellationCheck(const CancellationCheck& check) override {
     cancelled = check;
   }
+  /// The host's per-request projection opt-in, before restore, prefill or
+  /// generation.
+  void SetProjectionEnabled(bool enabled) override {
+    session().set_projection_lambda(enabled ? 1.0F : 0.0F);
+  }
   /// The request's cancellation check (prompt passes poll it per block).
   CancellationCheck cancelled;
   /// The screen margin of the request's next decode logits, from its last
@@ -124,7 +129,8 @@ public:
   /// The verifier's target and draft backend (owned by it).
   NemoChonkTargetExecutor* executor{nullptr};
   NemoChonkMtpDraftBackend* drafter{nullptr};
-  /// The request's images (SetPromptContext; null for a text-only prompt).
+  /// The request's images (SetPromptContext; null or empty for a text-only
+  /// prompt).
   std::shared_ptr<const NemoChonkPromptContext> prompt;
 
 private:
@@ -268,12 +274,16 @@ bool ImageAt(std::span<const g::TextRunnerToken> tokens, std::size_t at,
   return true;
 }
 
-/// What a request tells the runner beyond its tokens: its images.
+/// What a request tells the runner beyond its tokens: its images and, while a
+/// projection is loaded, whether it is steered.
 struct NemoChonkPromptContext final : g::TextPromptContext {
   std::vector<std::unique_ptr<ImageEntry>> images;
   /// The encoder identity the image cache identity starts with.
   std::string vision_identity;
   ImageTokenIds ids;
+  /// The request's projection state; unset without a loaded projection. The
+  /// state itself arrives by SetProjectionEnabled.
+  std::optional<bool> steered;
   /// Image rows sit at token positions.
   [[nodiscard]] bool TokenizationIndependent() const override {
     return images.empty();
@@ -282,9 +292,21 @@ struct NemoChonkPromptContext final : g::TextPromptContext {
   /// position, grid and bytes' digest. The tokens are a separate key, so a
   /// prefix reuses state only when its images are the same at the same
   /// positions. A boundary at or before image k's first token keeps the
-  /// identity of the images before it (see PrefixInputIdentity).
-  void IdentifyImages() {
+  /// identity of the images before it (see PrefixInputIdentity). With a
+  /// projection loaded every one of these identities, the empty one included,
+  /// ends in the projection state, so state prefilled steered is never
+  /// restored for an unsteered request, or the reverse.
+  void IdentifyInputs() {
     cache_prefixes.clear();
+    const auto tagged = [&](std::vector<std::uint8_t> identity) {
+      if (steered)
+        identity.push_back(*steered ? 1 : 0);
+      return identity;
+    };
+    if (images.empty()) {
+      cache_identity = tagged({});
+      return;
+    }
     crypto::Sha256Hasher running;
     const auto feed = [&](const void* p, std::size_t n) {
       running.Update({static_cast<const std::uint8_t*>(p), n});
@@ -293,9 +315,10 @@ struct NemoChonkPromptContext final : g::TextPromptContext {
     for (const auto& e : images) {
       const auto before = running.Digest();
       cache_prefixes.push_back(
-          {e->first, e == images.front() ? std::vector<std::uint8_t>{}
-                                         : std::vector<std::uint8_t>(
-                                               before.begin(), before.end())});
+          {e->first,
+           tagged(e == images.front() ? std::vector<std::uint8_t>{}
+                                      : std::vector<std::uint8_t>(
+                                            before.begin(), before.end()))});
       const std::uint64_t pos[3] = {
           e->first, static_cast<std::uint64_t>(e->image->grid.cols),
           static_cast<std::uint64_t>(e->image->grid.rows)};
@@ -303,7 +326,7 @@ struct NemoChonkPromptContext final : g::TextPromptContext {
       feed(e->image->digest.data(), e->image->digest.size());
     }
     const auto full = running.Finish();
-    cache_identity.assign(full.begin(), full.end());
+    cache_identity = tagged({full.begin(), full.end()});
   }
   /// Images move with the text after the seam; their rows do not depend on
   /// position.
@@ -313,6 +336,7 @@ struct NemoChonkPromptContext final : g::TextPromptContext {
     auto out = std::make_shared<NemoChonkPromptContext>();
     out->vision_identity = vision_identity;
     out->ids = ids;
+    out->steered = steered;
     // Where the next moved image's tokens may begin.
     std::size_t from = common;
     for (const auto& e : images) {
@@ -341,8 +365,7 @@ struct NemoChonkPromptContext final : g::TextPromptContext {
       }
       out->images.push_back(std::move(moved));
     }
-    if (!out->images.empty())
-      out->IdentifyImages();
+    out->IdentifyInputs();
     return out;
   }
 };
@@ -409,6 +432,7 @@ public:
     c.max_in_pass_checkpoints =
         static_cast<std::size_t>(Engine::kMaxPassCheckpoints);
     c.prefill_alignment = 1;
+    c.runtime_projection = access_->engine->has_projection();
     // Model card (and the GGUF's general.sampling.*): temperature 1, top-p 1,
     // min-p 0.005, no top-k, whatever the reasoning effort.
     sampling::TextSamplingValues v;
@@ -549,6 +573,7 @@ public:
       throw std::invalid_argument("NemoChonk prompt: " + err);
     g::TextPreparedPrompt p;
     p.tokens.assign(pt.ids.begin(), pt.ids.end());
+    std::shared_ptr<NemoChonkPromptContext> context;
     if (!images.empty()) {
       if (pt.images.size() != images.size())
         throw std::logic_error("NemoChonk prompt lost an image");
@@ -558,11 +583,18 @@ public:
       std::stable_sort(
           images.begin(), images.end(),
           [](const auto& a, const auto& b) { return a->first < b->first; });
-      auto context = std::make_shared<NemoChonkPromptContext>();
+      context = std::make_shared<NemoChonkPromptContext>();
       context->images = std::move(images);
       context->vision_identity = vision_identity_;
       context->ids = image_ids_;
-      context->IdentifyImages();
+    }
+    if (access_->engine->has_projection()) {
+      if (!context)
+        context = std::make_shared<NemoChonkPromptContext>();
+      context->steered = request.projection.value_or(false);
+    }
+    if (context) {
+      context->IdentifyInputs();
       p.context = std::move(context);
     }
     // System prompts and tools: the prefix other conversations share.
@@ -1411,6 +1443,7 @@ cache::Identity BuildIdentity(const g::TextRunnerOptions& options,
                               const core::GgufReader& reader,
                               const Engine& engine,
                               const std::string& fingerprint,
+                              const std::string& projection_identity,
                               std::string* error) {
   nt::TokenizerData tokenizer;
   std::string why;
@@ -1471,6 +1504,9 @@ cache::Identity BuildIdentity(const g::TextRunnerOptions& options,
      // Streamed blocks run unfolded experts: their states differ.
      << (engine.expert_store() ? "routed_experts=streamed\n" : "")
      << "speculative=" << speculative << "\nadapters=none\n";
+  // Checkpoints carry the projection state of the requests that wrote them.
+  if (!projection_identity.empty())
+    id << "projection=" << projection_identity << '\n';
   const auto text = id.str();
   return {text.begin(), text.end()};
 }
@@ -1587,8 +1623,40 @@ std::shared_ptr<ext::TextModelRunner> CreateNemoChonkTextRunner(
     std::string fingerprint = options.disk_cache.model_artifact_fingerprint;
     if (!options.disk_cache.directory.empty() && fingerprint.empty())
       fingerprint = core::GgufIdentityHex(reader);
-    auto identity =
-        BuildIdentity(options, reader, *access->engine, fingerprint, &why);
+    std::string projection_identity;
+    if (!options.projection_vector_path.empty()) {
+      NemoChonkProjection projection;
+      std::string warning;
+      const auto blocks =
+          static_cast<std::uint32_t>(access->engine->config().blocks.size());
+      if (!LoadNemoChonkProjection(options.projection_vector_path, blocks,
+                                   Config::kEmbd, &projection, &why,
+                                   &warning) ||
+          !SelectNemoChonkProjectionBlocks(options.projection_layers,
+                                           &projection, &why) ||
+          !access->engine->SetProjection(projection, &why)) {
+        if (error)
+          *error = "nemochonk: " + why;
+        return nullptr;
+      }
+      if (!warning.empty())
+        std::fprintf(stderr, "nemochonk: warning: %s\n", warning.c_str());
+      std::uint32_t steered = 0;
+      for (std::uint32_t b = 0; b < projection.num_blocks; ++b)
+        for (std::uint32_t site = 0; site < kProjectionSites; ++site)
+          steered += projection.Rank(b, static_cast<ProjectionSite>(site)) > 0;
+      projection_identity =
+          "branch-output-v1;blocks=" + std::to_string(projection.first_block) +
+          "-" + std::to_string(projection.last_block) +
+          ";sha256=" + NemoChonkProjectionFingerprint(projection);
+      std::fprintf(stderr,
+                   "nemochonk: runtime projection loaded: %u branches steered "
+                   "in blocks %u-%u (off unless a request sets "
+                   "\"projection\": true)\n",
+                   steered, projection.first_block, projection.last_block);
+    }
+    auto identity = BuildIdentity(options, reader, *access->engine,
+                                  fingerprint, projection_identity, &why);
     if (identity.empty()) {
       if (error)
         *error = why;

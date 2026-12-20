@@ -8,6 +8,7 @@ gufo_extension_target(
   SOURCES
     nemochonk_config.cpp
     nemochonk_weights.cpp
+    nemochonk_projection.cpp
     nemochonk_probe.cpp
     nemochonk_extension.cpp
     text/nemochonk_chat_template.cpp
@@ -109,6 +110,7 @@ if(TARGET gufo_nemochonk_nano_hip)
       hip/nemochonk_mega_spec.hip
       hip/nemochonk_prefetch.hip
       hip/nemochonk_prefill.hip
+      hip/nemochonk_project_rows.hip
       hip/nemochonk_sparse_gemv.hip
       vision/nemochonk_vision_encoder.hip
   )
@@ -275,3 +277,17 @@ gufo_extension_target(
   SOURCES tests/bench/nemochonk_prefill_bench.cpp
   LINK_LIBRARIES gufo_nemochonk_nano_hip hip::host
 )
+
+# GPU test of the branch-output projection kernel against a float64
+# reference (padded rows, per-row lambdas, untouched unsteered rows).
+gufo_extension_target(
+  NAME nemochonk_nano_project_rows_test
+  SOURCES tests/nemochonk_project_rows_test.cpp
+  LINK_LIBRARIES gufo_nemochonk_nano_hip hip::host
+)
+if(TARGET nemochonk_nano_project_rows_test)
+  add_test(NAME nemochonk_nano.project_rows
+    COMMAND nemochonk_nano_project_rows_test)
+  set_tests_properties(nemochonk_nano.project_rows PROPERTIES
+    LABELS "gpu;nemochonk_nano")
+endif()

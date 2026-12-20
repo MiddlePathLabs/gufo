@@ -21,6 +21,13 @@
 // DecodeBatch run them) must emit the tokens of one-token decoding of each
 // session alone. Prints the rates. --costs only prints the times of passes
 // by sessions and rows (1), or of ROWS rows of all B sessions.
+// session alone. Prints the rates.
+//
+// With --projection PATH (a branch-output projection GGUF) and --steer
+// 1,0,1,... session i runs with projection strength steer[i] (default all
+// zero), so batches mix steered and unsteered rows; the same comparisons
+// must hold. The tool also checks that the projection changes session 0's
+// prompt logits when steered and leaves them bit-identical when not.
 #include <hip/hip_runtime.h>
 
 #include <algorithm>
@@ -55,6 +62,9 @@ std::uint64_t Hash(const float* p, std::size_t n) {
 
 using Trace = std::vector<std::vector<std::uint64_t>>;  // [session][step]
 
+/// Projection strength of the i-th session Prompts creates.
+std::vector<float> g_steer;
+
 /// Sessions prefilled once; Rewound() puts them back at the end of their
 /// prompts for every phase. Decoding and drafting only append K/V, indexer
 /// and MTP rows, so that takes the recurrent states, the logits, h_last and
@@ -64,8 +74,10 @@ public:
   Prompts(Engine& e, std::span<const std::int32_t> ids,
           std::span<const std::size_t> lengths)
       : e_(e), ids_(ids) {
-    for (const std::size_t n : lengths) {
+    for (std::size_t i = 0; i < lengths.size(); ++i) {
+      const std::size_t n = lengths[i];
       auto s = e.NewSession();
+      s->set_projection_lambda(i < g_steer.size() ? g_steer[i] : 0.0F);
       e.Prefill(*s, ids.first(n), true);
       Saved& v = saved_.emplace_back();
       v.position = s->position();
@@ -240,7 +252,7 @@ void PrintCosts(Engine& e, std::span<const std::int32_t> ids,
 int main(int argc, char** argv) {
   // Finished phases show in a log while the next ones run.
   (void)std::setvbuf(stdout, nullptr, _IOLBF, 0);
-  std::string model, ids_path, mtp;
+  std::string model, ids_path, mtp, projection_path;
   std::size_t gen = 32;
   std::size_t costs = 0;
   int batch = Engine::kMaxDecodeBatch;
@@ -256,6 +268,12 @@ int main(int argc, char** argv) {
       mtp = v;
     } else if (a == "--ids") {
       ids_path = v;
+    } else if (a == "--projection") {
+      projection_path = v;
+    } else if (a == "--steer") {
+      std::stringstream ss(v);
+      for (std::string t; std::getline(ss, t, ',');)
+        g_steer.push_back(std::strtof(t.c_str(), nullptr));
     } else if (a == "--gen") {
       gen = std::strtoull(v.c_str(), nullptr, 10);
     } else if (a == "--batch") {
@@ -304,6 +322,35 @@ int main(int argc, char** argv) {
   }
   const std::span<const std::int32_t> all_ids(ids);
   std::vector<float> host(kV);
+  bool projection_ok = true;
+  if (!projection_path.empty()) {
+    NemoChonkProjection p;
+    std::string warning;
+    if (!LoadNemoChonkProjection(
+            projection_path, static_cast<std::uint32_t>(e->config().blocks.size()),
+            Config::kEmbd, &p, &err, &warning) ||
+        !SelectNemoChonkProjectionBlocks("", &p, &err) ||
+        !e->SetProjection(p, &err)) {
+      std::fprintf(stderr, "projection: %s\n", err.c_str());
+      return 1;
+    }
+    if (!warning.empty())
+      std::fprintf(stderr, "projection warning: %s\n", warning.c_str());
+    // Session 0's prompt: unsteered must match a run before any steered
+    // pass, steered must differ.
+    const auto prefilled = [&](float strength) {
+      auto session = e->NewSession();
+      session->set_projection_lambda(strength);
+      e->Prefill(*session, all_ids.first(lengths[0]), true);
+      return HashLogits(*e, *session, host);
+    };
+    const auto off1 = prefilled(0.0F);
+    const auto on = prefilled(1.0F);
+    const auto off2 = prefilled(0.0F);
+    projection_ok = off1 == off2 && on != off1;
+    std::printf("projection: unsteered stable %s, steered differs %s\n",
+                off1 == off2 ? "yes" : "NO", on != off1 ? "yes" : "NO");
+  }
   const auto b = static_cast<std::size_t>(batch);
 
   if (costs > 0) {
@@ -816,5 +863,5 @@ int main(int argc, char** argv) {
   }
   const bool ok = mismatches == 0 && same_tokens;
   std::printf("batched == serial: %s\n", ok ? "yes" : "NO");
-  return ok ? 0 : 1;
+  return ok && projection_ok ? 0 : 1;
 }

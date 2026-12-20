@@ -25,9 +25,11 @@
 #include "src/models/nemochonk_nano/hip/nemochonk_draft_head.hpp"
 #include "src/models/nemochonk_nano/hip/nemochonk_head_screen.hpp"
 #include "src/models/nemochonk_nano/hip/nemochonk_kernels.hpp"
+#include "src/models/nemochonk_nano/hip/nemochonk_project_rows.hpp"
 #include "src/models/nemochonk_nano/hip/nemochonk_sparse_gemv.hpp"
 #include "src/models/nemochonk_nano/nemochonk_config.hpp"
 #include "src/models/nemochonk_nano/nemochonk_pass_plan.hpp"
+#include "src/models/nemochonk_nano/nemochonk_projection.hpp"
 
 namespace gufo::core {
 class GgufReader;
@@ -179,6 +181,11 @@ public:
       const {
     return mtp_regions_;
   }
+  /// Strength of the engine's runtime projection for this session's next
+  /// passes (Engine::SetProjection); zero runs the unmodified arithmetic.
+  /// The MTP head is never projected: its drafts are verified by the trunk.
+  void set_projection_lambda(float lambda) { projection_lambda_ = lambda; }
+  [[nodiscard]] float projection_lambda() const { return projection_lambda_; }
 
 private:
   friend class Engine;
@@ -232,6 +239,7 @@ private:
   float* logits_{};
   bool logits_screened_{false};
   float logits_margin_{0.0f};
+  float projection_lambda_{0.0F};
 };
 
 /// How the trunk's routed experts are held.
@@ -319,6 +327,12 @@ public:
   [[nodiscard]] bool has_mtp() const { return mtp_loaded_; }
   /// Whether the main and the side stream ran concurrently at load.
   [[nodiscard]] bool side_concurrent() const { return side_concurrent_; }
+  /// Loads the runtime branch-output projection (see NemoChonkProjection)
+  /// every session may opt into with Session::set_projection_lambda. Call
+  /// before any session runs.
+  [[nodiscard]] bool SetProjection(const NemoChonkProjection& projection,
+                                   std::string* error);
+  [[nodiscard]] bool has_projection() const { return proj_loaded_; }
   [[nodiscard]] const core::GgufReader* mtp_reader() const {
     return mtp_reader_.get();
   }
@@ -787,6 +801,19 @@ private:
   int verify_tree_mode_{0};
   std::int32_t verify_row3_token_{0};
   const Session* verify_session_{nullptr};
+  // Runtime branch-output projection (SetProjection): unit directions
+  // [blocks][kProjectionSites][hipk::kProjectRankMax][3072] on the device and
+  // each branch's scales; a rank-0 branch is unsteered.
+  float* proj_dirs_{nullptr};
+  std::vector<hipk::ProjectScales> proj_scales_;
+  bool proj_loaded_{false};
+  /// Whether this pass projects branch `site` of block `il`: its output must
+  /// then be complete in sc.upd before anything reads it.
+  [[nodiscard]] bool Projects(const Session& s, const Scratch& sc, int il,
+                              ProjectionSite site) const;
+  /// Projects branch `site` of block `il` (sc.upd) for the pass's rows.
+  void ProjectBranch(const Session& s, Scratch& sc, int il,
+                     ProjectionSite site, int rows);
 };
 
 }  // namespace gufo::models::nemochonk
