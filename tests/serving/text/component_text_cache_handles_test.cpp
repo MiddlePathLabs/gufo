@@ -142,7 +142,7 @@ TEST_CASE("CacheFromReportsOutcome") {
 TEST_CASE("HandleByteBudgetRefusesSecondPin") {
   auto runner = std::make_shared<Runner>();
   constexpr std::size_t kHandleBytes = 128;
-  ComponentTextCache cache(runner, 2, 1 << 22, {}, false, 0, true, {},
+  ComponentTextCache cache(runner, 2, 1 << 22, {}, false, 0, true, {}, {},
                            kHandleBytes);
   const auto publish = [&](const std::vector<TextRunnerToken>& prompt) {
     auto lease = cache.Acquire(prompt, {}, {}, true, 0, true);
