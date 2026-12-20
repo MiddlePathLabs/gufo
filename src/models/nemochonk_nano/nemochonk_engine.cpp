@@ -615,6 +615,10 @@ struct Engine::Scratch {
   // The block's routed experts are queued up to their latent; the mixer
   // releases them (RunExperts).
   bool experts_held{false};
+  // Per-row projection strengths of a lanes pass (LanesPass), when any of
+  // its sessions is steered; other passes use their session's own.
+  hipk::ProjectRowLambdas proj_rows{};
+  bool proj_rows_set{false};
   // In-pass checkpoints (PrefillThrough): the pass-relative last row of each
   // boundary, ascending.
   int captures{0};
@@ -2676,7 +2680,11 @@ void Engine::Block(Session& s, Scratch& sc, int il, int rows,
   // follows it, so the experts wait for that. (Beside the attention's small
   // launches they would also take every wave slot first.)
   const bool steering = lora != nullptr && lora->Steering();
-  const bool add_later = il + 1 < static_cast<int>(blocks_.size()) && !steering;
+  // A steered or projected FFN output must be whole in upd, so its experts are
+  // not left for the block's last write to add.
+  const bool add_later = il + 1 < static_cast<int>(blocks_.size()) &&
+                         !steering &&
+                         !Projects(s, sc, il, ProjectionSite::kFfn);
   const bool hold =
       side_concurrent_ && !sc.prefill && rows == 1 && sc.lanes == nullptr;
   if (moe && !f16_reads)
@@ -2741,9 +2749,12 @@ void Engine::Block(Session& s, Scratch& sc, int il, int rows,
     a.eps = eps;
     a.sync = gdp_sync_;
     a.waits = waits_;
-    // An updated output projection follows the launch.
+    // An updated output projection follows the launch, and a projected mixer
+    // output must be projected before the FFN's read: the launch then stops at
+    // the gated norm.
     if (b.kind.ffn != Ffn::kNone && !gdp_out_adapted &&
-        il + 1 < static_cast<int>(blocks_.size())) {
+        il + 1 < static_cast<int>(blocks_.size()) &&
+        !Projects(s, sc, il, ProjectionSite::kMixer)) {
       a.out_w = b.gdp_out;
       a.y = sc.upd;
       a.ldy = kLdU;
@@ -2927,8 +2938,11 @@ void Engine::Block(Session& s, Scratch& sc, int il, int rows,
       hipk::GdpGateNorm(st, sc.o, log.proj + Fused::kGdpGate, Fused::kGdpRows,
                         b.gdp_norm, rows, eps, kLdGdp,
                         reinterpret_cast<_Float16*>(o16));
+    // FinishRows writes both branches itself, without their projections.
     if (sc.final_ranges >= 0 && il + 1 == static_cast<int>(blocks_.size()) &&
-        o16 != nullptr && b.kind.ffn == Ffn::kDense) {
+        o16 != nullptr && b.kind.ffn == Ffn::kDense &&
+        !Projects(s, sc, il, ProjectionSite::kMixer) &&
+        !Projects(s, sc, il, ProjectionSite::kFfn)) {
       FinishRows(b, sc, reinterpret_cast<const _Float16*>(o16));
       return;
     }
@@ -2960,6 +2974,7 @@ void Engine::Block(Session& s, Scratch& sc, int il, int rows,
           st);
   };
   steer_write(LoraSlot::kMixerOut);
+  ProjectBranch(s, sc, il, ProjectionSite::kMixer, rows);
   if (b.kind.ffn == Ffn::kNone) {
     write_out(b.hc_attn_mix, b.hc_attn_write);
     return;
@@ -2988,6 +3003,7 @@ void Engine::Block(Session& s, Scratch& sc, int il, int rows,
     MoeFfn(b, sc, rows, sc.xf, f16_reads, sc.xs, il, lora);
   }
   steer_write(LoraSlot::kFfnDown);
+  ProjectBranch(s, sc, il, ProjectionSite::kFfn, rows);
   if (!defer) {
     write_out(b.hc_ffn_mix, b.hc_ffn_write);
     return;
@@ -3681,6 +3697,16 @@ void Engine::LanesPass(std::span<const Lane> lanes,
     sc.BindLoraScratch(*lanes[0].s);
     lora_submission.emplace(*lanes[0].s->lora_, stream_);
   }
+  static_assert(kMaxBatchRows <= hipk::kProjectRowsMax);
+  sc.proj_rows = {};
+  sc.proj_rows_set = false;
+  if (proj_loaded_) {
+    for (const Lane& L : lanes)
+      for (int r = 0; r < L.rows; ++r) {
+        sc.proj_rows.v[L.row0 + r] = L.s->projection_lambda_;
+        sc.proj_rows_set |= L.s->projection_lambda_ != 0.0F;
+      }
+  }
   try {
     sc.CopyTokens(stream_, tokens.data(), rows);
     hipk::EmbedQ8(stream_, token_embd_, sc.tokens, rows, sc.streams);
@@ -3707,10 +3733,77 @@ void Engine::LanesPass(std::span<const Lane> lanes,
   } catch (...) {
     sc.lanes = nullptr;
     sc.nlanes = 0;
+    sc.proj_rows_set = false;
     throw;
   }
   sc.lanes = nullptr;
   sc.nlanes = 0;
+  sc.proj_rows_set = false;
+}
+
+bool Engine::Projects(const Session& s, const Scratch& sc, int il,
+                      ProjectionSite site) const {
+  if (!proj_loaded_ ||
+      proj_scales_[NemoChonkProjection::Slot(static_cast<std::uint32_t>(il),
+                                           site)]
+              .rank == 0)
+    return false;
+  return sc.lanes != nullptr ? sc.proj_rows_set : s.projection_lambda_ != 0.0F;
+}
+
+void Engine::ProjectBranch(const Session& s, Scratch& sc, int il,
+                           ProjectionSite site, int rows) {
+  if (!Projects(s, sc, il, site))
+    return;
+  const std::size_t slot =
+      NemoChonkProjection::Slot(static_cast<std::uint32_t>(il), site);
+  const hipk::ProjectScales& scales = proj_scales_[slot];
+  const float* dirs = proj_dirs_ + slot * hipk::kProjectRankMax * Config::kEmbd;
+  if (sc.lanes != nullptr) {
+    if (rows > hipk::kProjectRowsMax)
+      throw std::logic_error("nemochonk: projection rows");
+    hipk::ProjectRows(stream_, sc.upd, rows, kLdU, Config::kEmbd, dirs, scales,
+                      0.0F, &sc.proj_rows);
+    return;
+  }
+  hipk::ProjectRows(stream_, sc.upd, rows, kLdU, Config::kEmbd, dirs, scales,
+                    s.projection_lambda_, nullptr);
+}
+
+bool Engine::SetProjection(const NemoChonkProjection& p, std::string* error) {
+  const auto blocks = static_cast<std::uint32_t>(blocks_.size());
+  if (p.num_blocks != blocks || p.hidden != Config::kEmbd) {
+    if (error)
+      *error = "projection shape does not match the model";
+    return false;
+  }
+  static_assert(kMaxProjectionRank ==
+                static_cast<std::uint32_t>(hipk::kProjectRankMax));
+  const std::size_t slots = static_cast<std::size_t>(blocks) * kProjectionSites;
+  const std::size_t floats = slots * kMaxProjectionRank * Config::kEmbd;
+  if (proj_dirs_ == nullptr) {
+    Check(hipMalloc(&proj_dirs_, floats * sizeof(float)), "projection");
+    owned_.push_back(proj_dirs_);
+  }
+  // On the engine's own stream: the default one would claim a hardware queue
+  // (see side_concurrent_).
+  Check(hipMemcpyAsync(proj_dirs_, p.directions.data(), floats * sizeof(float),
+                       hipMemcpyHostToDevice, stream_),
+        "projection upload");
+  Check(hipStreamSynchronize(stream_), "projection upload");
+  proj_scales_.assign(slots, {});
+  for (std::uint32_t il = 0; il < blocks; ++il)
+    for (std::uint32_t site = 0; site < kProjectionSites; ++site) {
+      const auto ps = static_cast<ProjectionSite>(site);
+      const std::size_t slot = NemoChonkProjection::Slot(il, ps);
+      hipk::ProjectScales sc{};
+      sc.rank = static_cast<int>(p.Rank(il, ps));
+      for (int k = 0; k < sc.rank; ++k)
+        sc.s[k] = p.scales[slot * kMaxProjectionRank + k];
+      proj_scales_[slot] = sc;
+    }
+  proj_loaded_ = !p.Empty();
+  return true;
 }
 
 void Engine::LaneFollow(const Lane& L, int keep) {
