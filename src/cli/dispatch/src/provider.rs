@@ -44,14 +44,13 @@ pub(crate) struct Declaration {
 
 /// The options `command` lists, in name order. Options for another capability
 /// belong to its own command path. Of several declarations of one name the
-/// last gives the type and the first with a text the help; every declaring
-/// provider is named.
+/// last gives the type. The help has one line per distinct text with the
+/// providers that word it so; a provider without a text joins the first line.
 pub(crate) fn describe(command: &[u8], declarations: &[Declaration]) -> Vec<Declared> {
     #[derive(Default)]
     struct Merged<'a> {
         kind: GufoCliOptionType,
-        help: &'a [u8],
-        providers: Vec<&'a [u8]>,
+        help: Vec<(&'a [u8], Vec<&'a [u8]>)>,
     }
     let capability = capability::of_command(command);
     let mut options: BTreeMap<&[u8], Merged> = BTreeMap::new();
@@ -61,10 +60,18 @@ pub(crate) fn describe(command: &[u8], declarations: &[Declaration]) -> Vec<Decl
         }
         let merged = options.entry(&declaration.name).or_default();
         merged.kind = declaration.kind;
-        if merged.help.is_empty() {
-            merged.help = &declaration.help;
+        let help = &declaration.help[..];
+        let same = merged.help.iter().position(|(text, _)| *text == help);
+        let joins_first = merged.help.first().is_some_and(|(t, _)| help.is_empty() || t.is_empty());
+        let line = same.or_else(|| joins_first.then_some(0)).unwrap_or_else(|| {
+            merged.help.push((help, Vec::new()));
+            merged.help.len() - 1
+        });
+        let (text, providers) = &mut merged.help[line];
+        if text.is_empty() {
+            *text = help;
         }
-        merged.providers.push(&declaration.provider);
+        providers.push(&declaration.provider);
     }
     options
         .into_iter()
@@ -76,13 +83,19 @@ pub(crate) fn describe(command: &[u8], declarations: &[Declaration]) -> Vec<Decl
                 PATH => b"PATH",
                 _ => b"VALUE",
             };
-            let space: &[u8] = if merged.help.is_empty() { b"" } else { b" " };
-            let providers = merged.providers.join(&b", "[..]);
+            let lines: Vec<_> = merged
+                .help
+                .iter()
+                .map(|(text, providers)| {
+                    let space: &[u8] = if text.is_empty() { b"" } else { b" " };
+                    [text, space, b"(", &providers.join(&b", "[..]), b")"].concat()
+                })
+                .collect();
             Declared {
                 name: name.to_vec(),
                 boolean: merged.kind == BOOLEAN,
                 hint: hint.to_vec(),
-                description: [merged.help, space, b"(", &providers, b")"].concat(),
+                description: lines.join(&b"\n"[..]),
             }
         })
         .collect()
@@ -176,7 +189,7 @@ mod tests {
                 "--Scale false <X> Scale (a)",
                 "--encoder false <PATH> Encoder (a)",
                 "--fast true <> (b)",
-                "--steps false <N> Steps (b, a, c)",
+                "--steps false <N> Steps (b, a)\nOther (c)",
                 "--text false <VALUE> Text (a)",
             ]
         );
