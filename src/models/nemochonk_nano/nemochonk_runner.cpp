@@ -940,7 +940,6 @@ public:
         SettleEngine();
         for (const std::size_t i : group) {
           auto& st = Require(decodes[i].state.get());
-          st.pending.reset();
           st.Invalidate();
           steps[i].failure = std::current_exception();
         }
@@ -950,7 +949,6 @@ public:
         const std::size_t i = group[k];
         auto& st = Require(decodes[i].state.get());
         if (failures[i]) {
-          st.pending.reset();
           st.Invalidate();
           steps[i].failure = failures[i];
           continue;
@@ -1026,7 +1024,6 @@ public:
         } catch (...) {
           spec_->Abandon();
           SettleEngine();
-          st.pending.reset();
           st.Invalidate();
           throw;
         }
