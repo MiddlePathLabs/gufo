@@ -345,17 +345,22 @@ if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
     set(CMAKE_${lang}_ARCHIVE_CREATE "<CMAKE_AR> qcT <TARGET> <LINK_FLAGS> <OBJECTS>")
     set(CMAKE_${lang}_ARCHIVE_APPEND "<CMAKE_AR> qT <TARGET> <LINK_FLAGS> <OBJECTS>")
     if (lang STREQUAL "HIP")
-      set(gufo_host_only -Xarch_host)
+      set(gufo_host_only "-Xarch_host ")
     else()
       set(gufo_host_only "")
     endif()
-    set(gufo_size_options
-      ${gufo_host_only} -ffunction-sections ${gufo_host_only} -fdata-sections)
+    set(gufo_size_options -ffunction-sections -fdata-sections)
     check_compiler_flag(${lang} -gz=zlib GUFO_${lang}_GZ_ZLIB)
     if (GUFO_${lang}_GZ_ZLIB)
-      list(APPEND gufo_size_options ${gufo_host_only} -gz=zlib)
+      list(APPEND gufo_size_options -gz=zlib)
     endif()
-    add_compile_options("$<$<COMPILE_LANGUAGE:${lang}>:${gufo_size_options}>")
+    # One expression per flag: the external extension check reads each item on
+    # its own, and SHELL: keeps -Xarch_host with its flag, which CMake would
+    # otherwise de-duplicate.
+    foreach(option IN LISTS gufo_size_options)
+      add_compile_options(
+        "$<$<COMPILE_LANGUAGE:${lang}>:SHELL:${gufo_host_only}${option}>")
+    endforeach()
     check_linker_flag(${lang} "LINKER:--compress-debug-sections=zlib" GUFO_${lang}_LINK_ZLIB)
     if (GUFO_${lang}_LINK_ZLIB)
       add_link_options("$<$<LINK_LANGUAGE:${lang}>:LINKER:--compress-debug-sections=zlib>")
