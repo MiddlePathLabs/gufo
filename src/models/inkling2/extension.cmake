@@ -167,7 +167,8 @@ gufo_extension_target(
 )
 if(TARGET inkling2_projection_test)
   add_test(NAME inkling2.projection COMMAND inkling2_projection_test)
-  set_tests_properties(inkling2.projection PROPERTIES LABELS "inkling2;gpu")
+  set_tests_properties(inkling2.projection PROPERTIES
+    LABELS "hip;gpu;inkling2")
 endif()
 if(TARGET gufo_inkling2_hip AND GUFO_BUILD_TOOLS)
   add_executable(inkling2_projection_kld EXCLUDE_FROM_ALL

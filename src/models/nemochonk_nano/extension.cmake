@@ -289,5 +289,5 @@ if(TARGET nemochonk_nano_project_rows_test)
   add_test(NAME nemochonk_nano.project_rows
     COMMAND nemochonk_nano_project_rows_test)
   set_tests_properties(nemochonk_nano.project_rows PROPERTIES
-    LABELS "gpu;nemochonk_nano")
+    LABELS "hip;gpu;nemochonk-nano")
 endif()
