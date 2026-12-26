@@ -162,6 +162,8 @@ pub(crate) fn echo() -> Backend {
         host_shortfall: uncalled_2,
         list_lora: uncalled_3,
         replace_lora: uncalled_4,
+        list_cache_handles: None,
+        release_cache_handle: None,
         check_sampling: uncalled_3,
         decode_chat: uncalled_8,
         count_chat: uncalled_5,

@@ -390,6 +390,7 @@ impl Scheduled {
             cache_miss_reason: facts.cache_miss_reason,
             incremental_prefill: facts.incremental_prefill,
             component_cache: facts.component_cache,
+            named_cache: facts.named_cache,
             recorded: true,
             numbers,
         })

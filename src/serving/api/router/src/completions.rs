@@ -249,7 +249,7 @@ fn whole(generation: &Generation, request: &Completion) -> Result<(Vec<u8>, Fact
     let body = body().map_err(Stop::from)?;
     record(&generated);
     let details = generated.log_details().into_bytes();
-    Ok((body, Facts { details, timing: timing(&metrics) }))
+    Ok((body, Facts { details, timing: timing(&metrics), ..Facts::default() }))
 }
 
 pub fn completions<'a>(host: &'a Host, call: &'a Call<'a>) -> Result<Answered<'a>, Raised> {

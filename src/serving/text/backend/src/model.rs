@@ -80,6 +80,15 @@ pub struct GufoTextModelAdapter {
 }
 
 #[repr(C)]
+#[derive(Clone, Copy)]
+pub struct GufoTextModelCacheHandle {
+    pub name: GufoTextModelBytes,
+    pub checkpoint: u64,
+    pub tokens: u64,
+    pub ttl_ms: i64,
+}
+
+#[repr(C)]
 pub struct GufoTextModelChat {
     _opaque: [u8; 0],
 }
@@ -166,6 +175,10 @@ pub struct GufoTextModelLaneEnd {
     pub reasoning_tokens: usize,
     pub incremental_prefill: bool,
     pub cache_miss_reason: GufoTextModelBytes,
+    pub cache_from_status: GufoTextModelBytes,
+    pub cache_handle: GufoTextModelBytes,
+    pub cache_handle_error: GufoTextModelBytes,
+    pub cache_handle_scope: GufoTextModelBytes,
     pub logprobs: *const GufoTextModelLogprobs,
     pub logprobs_count: usize,
     pub has_component_cache: bool,
@@ -209,6 +222,22 @@ pub struct GufoTextModel {
         count: usize,
         out: *const GufoTextModelOut,
     ) -> bool,
+    pub list_cache_handles: Option<
+        unsafe extern "C" fn(
+            context: *mut c_void,
+            handle: unsafe extern "C" fn(out: *mut c_void, handle: *const GufoTextModelCacheHandle),
+            pinned_bytes: *mut usize,
+            budget_bytes: *mut usize,
+            out: *const GufoTextModelOut,
+        ) -> bool,
+    >,
+    pub release_cache_handle: Option<
+        unsafe extern "C" fn(
+            context: *mut c_void,
+            name: GufoTextModelBytes,
+            out: *const GufoTextModelOut,
+        ) -> bool,
+    >,
     pub check_sampling: unsafe extern "C" fn(
         context: *mut c_void,
         options: *const GufoChatSampling,

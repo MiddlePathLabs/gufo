@@ -4,6 +4,7 @@
 #include <new>
 #include <span>
 #include <stdexcept>
+#include <tuple>
 #include <vector>
 
 #include "src/runtime/mem/ledger.hpp"
@@ -139,6 +140,34 @@ bool ReplaceLora(void* context, const GufoTextModelLora* lora,
   });
 }
 
+bool ListCacheHandles(void* context,
+                      void (*handle)(void* out,
+                                     const GufoTextModelCacheHandle* handle),
+                      std::size_t* pinned_bytes, std::size_t* budget_bytes,
+                      const GufoTextModelOut* out) noexcept {
+  return WithModel(context, out, [&](const auto& state) {
+    std::tie(*pinned_bytes, *budget_bytes) = state->pool->HandleBytes();
+    for (const auto& entry : state->pool->HandleInfos()) {
+      const GufoTextModelCacheHandle listing{
+          .name = Slice(entry.name),
+          .checkpoint = entry.checkpoint.value,
+          .tokens = entry.tokens,
+          .ttl_ms = entry.ttl.count(),
+      };
+      handle(out->out, &listing);
+    }
+    return true;
+  });
+}
+
+bool ReleaseCacheHandle(void* context, GufoTextModelBytes name,
+                        const GufoTextModelOut* out) noexcept {
+  return WithModel(context, out, [&](const auto& state) {
+    return state->pool->DropHandle(Text(name)) ||
+           Fail(out, GUFO_TEXT_MODEL_MISSING);
+  });
+}
+
 }  // namespace
 
 bool Fail(const GufoTextModelOut* out, GufoTextModelFailureKind kind,
@@ -211,6 +240,8 @@ GufoTextModel ModelCalls(const TextModelHost& host, bool paired) {
   calls.host_shortfall = HostShortfall;
   calls.list_lora = ListLora;
   calls.replace_lora = ReplaceLora;
+  calls.list_cache_handles = ListCacheHandles;
+  calls.release_cache_handle = ReleaseCacheHandle;
   AddPromptCalls(calls);
   AddLaneCalls(calls);
   if (paired)

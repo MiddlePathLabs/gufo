@@ -176,6 +176,9 @@ bool PrepareChat(void* /*context*/, const GufoTextModelCaller* caller,
     lane->cache_prefix_tokens = prompt->cache_prefix_tokens;
     lane->shared_prefix_tokens = prompt->shared_prefix_tokens;
     lane->chat_template = true;
+    lane->cache_keep = effective.cache_keep;
+    lane->cache_keep_ttl = effective.cache_keep_ttl;
+    lane->cache_from = effective.cache_from;
     lane->projection = effective.projection.value_or(false);
     lane->sampling = std::move(sampling);
     lane->initial = initial;
@@ -283,6 +286,10 @@ bool LaneEnd(void* /*context*/, void* lane, const GufoSchedulerEvent* end,
         .reasoning_tokens = ReasoningTokens(self, *end),
         .incremental_prefill = self.incremental_prefill,
         .cache_miss_reason = Slice(self.cache_miss_reason),
+        .cache_from_status = Slice(self.cache_from_status),
+        .cache_handle = Slice(self.cache_handle),
+        .cache_handle_error = Slice(self.cache_handle_error),
+        .cache_handle_scope = Slice(self.cache_handle_scope),
         .logprobs = self.ended_logprobs.data(),
         .logprobs_count = self.ended_logprobs.size(),
     };

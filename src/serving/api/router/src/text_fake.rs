@@ -374,6 +374,8 @@ pub fn table() -> GufoTextModel {
         host_shortfall,
         list_lora,
         replace_lora,
+        list_cache_handles: None,
+        release_cache_handle: None,
         check_sampling,
         tokenize,
         decode_chat,

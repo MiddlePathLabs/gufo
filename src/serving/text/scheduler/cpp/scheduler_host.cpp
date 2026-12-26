@@ -351,7 +351,7 @@ std::int32_t Admit(void* context, void* lane, const GufoSchedulerAdmit* admit,
         self.cache_prefix_tokens, self.stop_at_eos, self.cache_persist,
         ticket ? &*ticket : nullptr, beside_decoders, admit->waited_checkpoint,
         self.cache_capture, self.lora, self.shared_prefix_tokens,
-        self.projection);
+        self.projection, self.cache_from);
     const auto& leased = self.runner_request;
     if (!leased)
       return false;
@@ -362,6 +362,7 @@ std::int32_t Admit(void* context, void* lane, const GufoSchedulerAdmit* admit,
     self.component_cache = leased.component_cache_metrics();
     const auto lookup = leased.cache_lookup();
     self.cache_miss_reason = lookup.miss_reason;
+    self.cache_from_status = lookup.cache_from_status;
     *admission = {
         .prompt_tokens = leased.prompt_tokens(),
         .position = leased.prefill_position(),
@@ -556,6 +557,25 @@ std::int32_t DecodeText(void* context, void* lane, const std::uint32_t* tokens,
   });
 }
 
+/// Pins what the commit retained under the name `cache_keep` gave.
+void KeepHandle(SchedulerLane& lane,
+                const TextRunnerPool::Request::CommitMetrics& retained) {
+  const auto ttl = lane.cache_keep_ttl.count() > 0 ? lane.cache_keep_ttl
+                                                   : std::chrono::hours(1);
+  std::string error;
+  if (!retained.retained_checkpoint) {
+    lane.cache_handle_error = "no resident checkpoint retained";
+  } else if (lane.pool->KeepHandle(lane.cache_keep,
+                                   *retained.retained_checkpoint, ttl,
+                                   &error)) {
+    lane.cache_handle = lane.cache_keep;
+    lane.cache_handle_scope =
+        retained.retained_reply_end ? "reply-end" : "prompt-boundary";
+  } else {
+    lane.cache_handle_error = std::move(error);
+  }
+}
+
 std::int32_t Finish(void* lane, GufoSchedulerFinish finish,
                     GufoSchedulerNumbers* numbers) noexcept {
   auto& self = Lane(lane);
@@ -580,8 +600,14 @@ std::int32_t Finish(void* lane, GufoSchedulerFinish finish,
     // A stop sequence may land on a preview, an unadvanced AR token, or inside
     // an accepted speculative block. Retain only correctly labelled executed
     // state, as for an interrupted request.
-    auto retained =
-        finish == GUFO_SCHEDULER_COMMIT ? request.Commit() : request.Cancel();
+    // A named keep pins where the reply ends, so that capture may not move to
+    // an idle worker that reports a different checkpoint afterwards.
+    const bool keep =
+        finish != GUFO_SCHEDULER_CANCEL && !self.cache_keep.empty();
+    auto retained = finish == GUFO_SCHEDULER_COMMIT ? request.Commit(keep)
+                                                    : request.Cancel(keep);
+    if (keep)
+      KeepHandle(self, retained);
     self.component_cache = std::move(retained.component_cache);
     numbers->cache_snapshot_bytes = retained.snapshot_bytes;
     numbers->cache_snapshot_ms = retained.snapshot_ms;

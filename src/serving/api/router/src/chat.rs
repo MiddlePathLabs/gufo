@@ -383,11 +383,7 @@ impl Facts {
     pub fn answer(self, body: Vec<u8>) -> Answer {
         let mut headers = vec![("Server-Timing", self.timing)];
         headers.extend(self.kept);
-        Answer {
-            headers,
-            details: self.details,
-            ..Answer::ok(body)
-        }
+        Answer { headers, details: self.details, ..Answer::ok(body) }
     }
 }
 
@@ -575,7 +571,14 @@ fn whole_chat(generation: &Generation) -> Result<(String, Facts), Stop> {
     .map_err(|error| Stop::from(Raised::from(error)))?;
     record(&generated);
     let details = generated.log_details().into_bytes();
-    Ok((body, Facts { details, timing: timing(&metrics) }))
+    let named = &generated.named_cache;
+    let kept =
+        [("X-Gufo-Cache-Handle", &named.handle), ("X-Gufo-Cache-Handle-Error", &named.error)]
+            .into_iter()
+            .filter(|(_, value)| !value.is_empty())
+            .map(|(name, value)| (name, value.clone().into_bytes()))
+            .collect();
+    Ok((body, Facts { details, timing: timing(&metrics), kept }))
 }
 
 fn whole_reply(generation: &Generation, api: ChatApi) -> Result<(String, Facts), Stop> {
