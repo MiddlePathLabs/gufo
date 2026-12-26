@@ -64,6 +64,9 @@ struct SchedulerLane {
   std::size_t shared_prefix_tokens{0};
   bool chat_template{false};
   bool stop_at_eos{true};
+  /// This request's runtime-projection opt-in (ChatRequest::projection);
+  /// applied to the leased state once, before any generation.
+  bool projection{false};
   sampling::SamplingConfig sampling;
   std::function<bool()> external_cancellation;
 

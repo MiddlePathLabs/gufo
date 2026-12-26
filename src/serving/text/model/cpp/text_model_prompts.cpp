@@ -165,6 +165,10 @@ std::unique_ptr<GufoTextModelChat> MakeChat(
   auto chat = std::make_unique<GufoTextModelChat>();
   chat->model = std::move(model);
   chat->decoded = std::move(request);
+  // Resolved into the request, so the capability check, the prompt-cache
+  // identity and the scheduled lane all see one explicit value.
+  if (!chat->decoded.chat.projection && chat->model->projection_default)
+    chat->decoded.chat.projection = true;
   chat->places_logprobs = places_logprobs;
   const auto& decoded = chat->decoded;
   const auto& body = decoded.chat;

@@ -61,9 +61,6 @@ public:
     /// (TextPreparedPrompt::shared_prefix_tokens), or 0.
     std::size_t shared_prefix_tokens{0};
     bool stop_at_eos{true};
-    /// This request's runtime-projection opt-in (ChatRequest::projection);
-    /// applied to the leased state once, before any generation.
-    bool projection{false};
     std::vector<std::string> stop_sequences;
     bool return_progress{false};
     /// A chat template rendered the prompt, trimming whitespace from the

@@ -350,7 +350,8 @@ std::int32_t Admit(void* context, void* lane, const GufoSchedulerAdmit* admit,
         std::move(self.prompt_context), self.cache_prompt,
         self.cache_prefix_tokens, self.stop_at_eos, self.cache_persist,
         ticket ? &*ticket : nullptr, beside_decoders, admit->waited_checkpoint,
-        self.cache_capture, self.lora, self.shared_prefix_tokens);
+        self.cache_capture, self.lora, self.shared_prefix_tokens,
+        self.projection);
     const auto& leased = self.runner_request;
     if (!leased)
       return false;
@@ -573,6 +574,8 @@ std::int32_t Finish(void* lane, GufoSchedulerFinish finish,
       numbers->ngram_dedup_rows = ngram.dedup_rows;
       numbers->ngram_cache_hits = ngram.cache_hits;
       numbers->ngram_disk_reads = ngram.disk_reads;
+      numbers->ngram_disk_bytes = ngram.disk_bytes;
+      numbers->ngram_gather_wait_ms = ngram.gather_wait_ms;
     }
     // A stop sequence may land on a preview, an unadvanced AR token, or inside
     // an accepted speculative block. Retain only correctly labelled executed

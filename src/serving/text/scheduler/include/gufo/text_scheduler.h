@@ -79,6 +79,8 @@ typedef struct GufoSchedulerNumbers {
   size_t ngram_dedup_rows;
   size_t ngram_cache_hits;
   size_t ngram_disk_reads;
+  uint64_t ngram_disk_bytes;
+  double ngram_gather_wait_ms;
   size_t prefill_tokens;
   size_t prefill_chunks;
   size_t active_decode_prefill_chunks;
