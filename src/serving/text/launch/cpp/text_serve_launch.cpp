@@ -324,11 +324,12 @@ bool TextLaunch::Load(const ext::ParsedOptions& provider_options,
           .max_age = config_.cache_disk_max_age,
       },
       config_.vision_model_path, config_.cache_ram, config_.enable_yarn,
-      projection_vector_path, projection_layers,
       [&](const ext::TextProvider& provider, const core::GgufReader*,
           ext::TextRunnerOptions* options, std::string* error) {
         try {
           options->lora = config_.lora;
+          options->projection_vector_path = projection_vector_path;
+          options->projection_layers = projection_layers;
           options->provider_options = SelectProviderOptions(
               context_.registry(), context_.provider_options().command,
               provider_options, provider.id);

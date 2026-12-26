@@ -135,6 +135,11 @@ bool PrepareChat(void* /*context*/, const GufoTextModelCaller* caller,
     const auto constrained = ConstrainChatRequest(request, runner, &sampling,
                                                   &tool_format, &tool_dialect);
     const auto& effective = constrained ? *constrained : request;
+    if (effective.projection.value_or(false) &&
+        !runner.Descriptor().capabilities.runtime_projection)
+      throw std::invalid_argument(
+          "projection requested but this model has no projection vector "
+          "loaded (--projection-vector)");
     auto prompt = runner.PreparePrompt(effective);
     if (!prompt.has_value() || prompt->tokens.empty()) {
       // The caller may prepare it again; its reply is parsed without knowing
@@ -171,6 +176,7 @@ bool PrepareChat(void* /*context*/, const GufoTextModelCaller* caller,
     lane->cache_prefix_tokens = prompt->cache_prefix_tokens;
     lane->shared_prefix_tokens = prompt->shared_prefix_tokens;
     lane->chat_template = true;
+    lane->projection = effective.projection.value_or(false);
     lane->sampling = std::move(sampling);
     lane->initial = initial;
     if (!again)

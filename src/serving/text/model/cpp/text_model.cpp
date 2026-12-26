@@ -418,6 +418,11 @@ bool TextModel::load(const std::string& model_path, std::string* error,
   if (runner == nullptr) {
     return false;
   }
+  if (!options.projection_vector_path.empty() &&
+      !runner->Descriptor().capabilities.runtime_projection) {
+    SetError(error, "--projection-vector is not supported by this model");
+    return false;
+  }
   report(0.9, "Preparing sessions and cache");
   return load(std::move(runner), error, session_count, scheduler_policy,
               disk_cache_config, ram_cache_config, options.lora);
@@ -521,6 +526,16 @@ void TextModel::set_reasoning_defaults(const ReasoningOptions& reasoning) {
   }
   auto updated = std::make_shared<detail::TextModelState>(*impl_->state);
   updated->reasoning_defaults = reasoning;
+  impl_->Publish(std::move(updated));
+}
+
+void TextModel::set_projection_default(bool enabled) {
+  const std::lock_guard<std::mutex> lock(impl_->state_mutex);
+  if (impl_->state == nullptr) {
+    return;
+  }
+  auto updated = std::make_shared<detail::TextModelState>(*impl_->state);
+  updated->projection_default = enabled;
   impl_->Publish(std::move(updated));
 }
 

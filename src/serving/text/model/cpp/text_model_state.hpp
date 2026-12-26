@@ -59,6 +59,8 @@ struct TextModelState {
   std::optional<std::uint32_t> draft_limit;
   bool supports_images{false};
   ReasoningOptions reasoning_defaults;
+  /// --projection-default-on: chats that do not say project.
+  bool projection_default{false};
   std::string model_path;
   std::string build_info;
   /// What the members above say, for the routes.

@@ -79,6 +79,8 @@ pub struct GufoSchedulerNumbers {
     pub ngram_dedup_rows: usize,
     pub ngram_cache_hits: usize,
     pub ngram_disk_reads: usize,
+    pub ngram_disk_bytes: u64,
+    pub ngram_gather_wait_ms: f64,
     pub prefill_tokens: usize,
     pub prefill_chunks: usize,
     pub active_decode_prefill_chunks: usize,

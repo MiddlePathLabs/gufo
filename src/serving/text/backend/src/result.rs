@@ -221,8 +221,14 @@ impl Generated {
         if n.ngram_rows > 0 {
             write!(
                 out,
-                " ngram_rows={} ngram_dedup_rows={} ngram_cache_hits={} ngram_disk_reads={}",
-                n.ngram_rows, n.ngram_dedup_rows, n.ngram_cache_hits, n.ngram_disk_reads,
+                " ngram_rows={} ngram_dedup_rows={} ngram_cache_hits={} ngram_disk_reads={} \
+                 ngram_disk_bytes={} ngram_wait_ms={}",
+                n.ngram_rows,
+                n.ngram_dedup_rows,
+                n.ngram_cache_hits,
+                n.ngram_disk_reads,
+                n.ngram_disk_bytes,
+                n.ngram_gather_wait_ms,
             )?;
         }
         if n.cache_snapshot_bytes > 0 {

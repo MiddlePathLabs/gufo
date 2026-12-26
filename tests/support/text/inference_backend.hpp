@@ -67,8 +67,6 @@ public:
             const std::string& vision_model_path = {},
             TextRunnerRamCacheOptions ram_cache_config = {},
             bool enable_yarn = false,
-            const std::string& projection_vector_path = {},
-            const std::string& projection_layers = {},
             const PrepareRunnerOptions& prepare_runner_options = {},
             const LoadProgress& on_progress = {});
 
@@ -141,11 +139,6 @@ public:
                              sampling::SamplingOverrides supplied =
                                  sampling::SamplingOverrides::All());
   void set_reasoning_defaults(const ReasoningOptions& reasoning);
-  /// Server-level default for the per-request projection opt-in
-  /// (ChatRequest::projection): with this set, a request without the field
-  /// steers, and an explicit `"projection": false` still opts out. Enabled
-  /// by --projection-default-on, which requires a loaded vector.
-  void set_projection_default(bool enabled);
 
   /// Plain text completion (no chat framing).
   Result complete(std::string_view prompt, std::size_t max_tokens,

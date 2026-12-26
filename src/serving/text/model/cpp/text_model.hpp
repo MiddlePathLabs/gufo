@@ -124,6 +124,11 @@ public:
                              sampling::SamplingOverrides supplied =
                                  sampling::SamplingOverrides::All());
   void set_reasoning_defaults(const ReasoningOptions& reasoning);
+  /// Server-level default for the per-request projection opt-in
+  /// (ChatRequest::projection): with this set, a request without the field
+  /// steers, and an explicit `"projection": false` still opts out. Enabled
+  /// by --projection-default-on, which requires a loaded vector.
+  void set_projection_default(bool enabled);
 
   /// The text requests; null before `load`, on rank 1 of a pair and after
   /// `end_tp_pair`. Valid until the next `load`, `end_tp_pair` or this
