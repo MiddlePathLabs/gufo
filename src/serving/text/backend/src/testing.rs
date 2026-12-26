@@ -6,7 +6,7 @@ use crate::calls::{Caller, Chat, Completion, Model, OwnSampling, Prepared, Sampl
 use crate::error::Stop;
 use crate::model::*;
 use crate::request::{Backend, Budget, Listener, Run, Source, Start};
-use crate::result::{ComponentCache, Generated, Logprob};
+use crate::result::{ComponentCache, Generated, Logprob, NamedCache};
 use crate::scheduled::{OnScheduler, Requests, Scheduled, Submit};
 use gufo_ffi::{Text, export_free, guard, guard_or, input, try_box};
 use gufo_text_scheduler::{
@@ -338,6 +338,7 @@ unsafe fn take_generated(generated: &GufoTestTextGenerated) -> Generated {
                 ledger_bytes: generated.component_ledger_bytes,
                 json: string(generated.component_cache_json),
             }),
+            named_cache: NamedCache::default(),
             recorded: generated.recorded,
         }
     }

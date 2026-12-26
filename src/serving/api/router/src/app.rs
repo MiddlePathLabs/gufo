@@ -7,8 +7,8 @@ use crate::ffi::{
 use crate::host::{Host, Raised, view};
 use crate::reply::{Answer, Answered, Broken, Ended, Socket, SocketFailed, Stream};
 use crate::{
-    cache_events, cache_handles, chat, completions, decision, embeddings, health, images, llama, media, models,
-    rerank, sdapi, socket, speech, text, transcription, unavailable, video, wire,
+    cache_events, cache_handles, chat, completions, decision, embeddings, health, images, llama,
+    media, models, rerank, sdapi, socket, speech, text, transcription, unavailable, video, wire,
 };
 use axum::Router;
 use axum::body::Body;

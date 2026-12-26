@@ -24,6 +24,18 @@ pub struct ComponentCache {
     pub json: String,
 }
 
+/// What came of a request's `cache_keep` and `cache_from`; empty without them.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NamedCache {
+    /// used, fallback, missing, not_prefix or failed.
+    pub from_status: String,
+    /// The handle that was made, or why none was.
+    pub handle: String,
+    pub error: String,
+    /// "reply-end" or "prompt-boundary".
+    pub scope: String,
+}
+
 /// An ended request.
 #[derive(Debug, Clone)]
 pub struct Generated {
@@ -42,6 +54,7 @@ pub struct Generated {
     pub cache_miss_reason: String,
     pub incremental_prefill: bool,
     pub component_cache: Option<ComponentCache>,
+    pub named_cache: NamedCache,
     /// `/metrics` counts it already.
     pub recorded: bool,
 }
@@ -67,6 +80,7 @@ impl Default for Generated {
             cache_miss_reason: String::new(),
             incremental_prefill: false,
             component_cache: None,
+            named_cache: NamedCache::default(),
             recorded: false,
         }
     }
@@ -114,8 +128,17 @@ impl Generated {
             .count("cache_n", n.cached_prompt_tokens)
             .number("cache_restore_ms", n.cache_restore_ms)
             .number("cache_snapshot_ms", n.cache_snapshot_ms)
-            .number("cache_disk_enqueue_ms", n.cache_disk_enqueue_ms)
-            .count("draft_rounds", n.draft_rounds)
+            .number("cache_disk_enqueue_ms", n.cache_disk_enqueue_ms);
+        // Both are words of the model's own, which need no escapes.
+        for (key, word) in [
+            ("cache_from_status", &self.named_cache.from_status),
+            ("cache_handle_scope", &self.named_cache.scope),
+        ] {
+            if !word.is_empty() {
+                json.raw(key, &format!("\"{word}\""));
+            }
+        }
+        json.count("draft_rounds", n.draft_rounds)
             .count("draft_n", n.draft_tokens)
             .count("draft_n_accepted", n.draft_accepted_tokens);
         if let Some(cache) = &self.component_cache {
@@ -231,6 +254,12 @@ impl Generated {
                 n.ngram_gather_wait_ms,
             )?;
         }
+        if !self.named_cache.handle.is_empty() {
+            write!(out, " cache_handle={}", self.named_cache.handle)?;
+        }
+        if !self.named_cache.error.is_empty() {
+            write!(out, " cache_handle_error=\"{}\"", self.named_cache.error)?;
+        }
         if n.cache_snapshot_bytes > 0 {
             write!(out, " cache_snapshot_bytes={}", n.cache_snapshot_bytes)?;
         }
@@ -271,6 +300,8 @@ impl Generated {
             cache_snapshot_ms: n.cache_snapshot_ms,
             cache_disk_enqueue_ms: n.cache_disk_enqueue_ms,
             cache_disk_hit: n.cache_disk_hit,
+            cache_from_status: self.named_cache.from_status.clone(),
+            cache_handle_scope: self.named_cache.scope.clone(),
             prefill_tokens: n.prefill_tokens,
             prefill_chunks: n.prefill_chunks,
             active_decode_prefill_chunks: n.active_decode_prefill_chunks,

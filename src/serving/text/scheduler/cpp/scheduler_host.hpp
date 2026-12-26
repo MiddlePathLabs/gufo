@@ -1,6 +1,7 @@
 #pragma once
 
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <deque>
 #include <exception>
@@ -63,6 +64,11 @@ struct SchedulerLane {
   // runner may checkpoint for other conversations (#1672).
   std::size_t shared_prefix_tokens{0};
   bool chat_template{false};
+  /// Named cache handles: the name that pins where this reply ends, how long
+  /// (0 for the default), and the handle to restore from.
+  std::string cache_keep;
+  std::chrono::milliseconds cache_keep_ttl{0};
+  std::string cache_from;
   bool stop_at_eos{true};
   /// This request's runtime-projection opt-in (ChatRequest::projection);
   /// applied to the leased state once, before any generation.
@@ -82,6 +88,13 @@ struct SchedulerLane {
   std::exception_ptr failure;
   std::optional<ComponentCacheMetrics> component_cache;
   std::string cache_miss_reason;
+  /// `cache_from` outcome: used, fallback, missing, not_prefix or failed.
+  std::string cache_from_status;
+  /// What `cache_keep` made, or why it made nothing.
+  std::string cache_handle;
+  std::string cache_handle_error;
+  /// "reply-end" or "prompt-boundary": what `cache_handle` pinned.
+  std::string cache_handle_scope;
   // References stay valid while it grows: queued pieces point into it.
   std::deque<KeptLogprobs> logprobs;
   LogprobDecoder logprob_decoder;

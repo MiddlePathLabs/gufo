@@ -115,6 +115,15 @@ typedef struct GufoTextModelAdapter {
   GufoTextModelBytes steering;
 } GufoTextModelAdapter;
 
+/* A named handle (`cache_keep`) on a checkpoint of the prompt cache, valid
+ * during the call. */
+typedef struct GufoTextModelCacheHandle {
+  GufoTextModelBytes name;
+  uint64_t checkpoint;
+  uint64_t tokens;
+  int64_t ttl_ms;
+} GufoTextModelCacheHandle;
+
 /* A conversation: a decoded chat body, or the command line's messages. */
 typedef struct GufoTextModelChat GufoTextModelChat;
 
@@ -206,6 +215,12 @@ typedef struct GufoTextModelLaneEnd {
   size_t reasoning_tokens;
   bool incremental_prefill;
   GufoTextModelBytes cache_miss_reason;
+  /* What came of `cache_from`; empty without it. */
+  GufoTextModelBytes cache_from_status;
+  /* The handle `cache_keep` made, or why it made none, and what it pins. */
+  GufoTextModelBytes cache_handle;
+  GufoTextModelBytes cache_handle_error;
+  GufoTextModelBytes cache_handle_scope;
   const GufoTextModelLogprobs* logprobs;
   size_t logprobs_count;
   /* The component cache's account of the request, also as JSON. */
@@ -245,6 +260,15 @@ typedef struct GufoTextModel {
                     const GufoTextModelOut* out);
   bool (*replace_lora)(void* context, const GufoTextModelLora* lora,
                        size_t count, const GufoTextModelOut* out);
+  /* The named cache handles, with the bytes they pin and may pin. Both calls
+   * may be NULL: a model without named handles. */
+  bool (*list_cache_handles)(
+      void* context,
+      void (*handle)(void* out, const GufoTextModelCacheHandle* handle),
+      size_t* pinned_bytes, size_t* budget_bytes, const GufoTextModelOut* out);
+  /* Fails as MISSING without a handle of that name. */
+  bool (*release_cache_handle)(void* context, GufoTextModelBytes name,
+                               const GufoTextModelOut* out);
 
   /* Prompts. */
 

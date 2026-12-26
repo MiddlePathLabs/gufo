@@ -6,7 +6,7 @@
 
 use crate::error::Stop;
 use crate::model::*;
-use crate::result::{ComponentCache, Logprob};
+use crate::result::{ComponentCache, Logprob, NamedCache};
 use gufo_chat_request::{GufoChatApi, GufoChatSampling};
 use gufo_ffi::{Text, guard, input};
 use gufo_generation_parse::config::Unsatisfied;
@@ -78,6 +78,14 @@ pub struct Adapter<'a> {
     pub steering: &'a [u8],
 }
 
+/// A named checkpoint of the prompt cache.
+pub struct CacheHandle {
+    pub name: Vec<u8>,
+    pub checkpoint: u64,
+    pub tokens: u64,
+    pub ttl_ms: i64,
+}
+
 /// What the callbacks of one call leave.
 #[derive(Default)]
 struct Got<'v> {
@@ -85,6 +93,7 @@ struct Got<'v> {
     text: Vec<u8>,
     tokens: Vec<u32>,
     adapter: Option<&'v mut dyn FnMut(&Adapter<'_>)>,
+    handles: Vec<CacheHandle>,
 }
 
 /// The `Got` of the call that gets `out`.
@@ -144,6 +153,22 @@ unsafe extern "C" fn on_adapter(out: *mut c_void, adapter: *const GufoTextModelA
                 task_name: bytes(adapter.task_name),
                 prompt_prefix: bytes(adapter.prompt_prefix),
                 steering: bytes(adapter.steering),
+            });
+        }
+    });
+}
+
+#[allow(unsafe_code)]
+unsafe extern "C" fn on_cache_handle(out: *mut c_void, handle: *const GufoTextModelCacheHandle) {
+    got(out, |got| {
+        // SAFETY: valid during the callback, as its view.
+        unsafe {
+            let Some(handle) = handle.as_ref() else { return };
+            got.handles.push(CacheHandle {
+                name: bytes(handle.name).to_vec(),
+                checkpoint: handle.checkpoint,
+                tokens: handle.tokens,
+                ttl_ms: handle.ttl_ms,
             });
         }
     });
@@ -301,6 +326,27 @@ impl Model {
         .map(drop)
     }
 
+    /// The named cache handles, the bytes they pin and the bytes they may pin.
+    pub fn cache_handles(&self) -> Result<(Vec<CacheHandle>, usize, usize), Stop> {
+        let list = self.0.list_cache_handles.ok_or(Stop::Missing)?;
+        let (mut pinned, mut budget) = (0, 0);
+        // SAFETY: as in `served`.
+        let got = call(Got::default(), |out| unsafe {
+            list(self.0.context, on_cache_handle, &raw mut pinned, &raw mut budget, out)
+        })?;
+        Ok((got.handles, pinned, budget))
+    }
+
+    /// `Stop::Missing` without a handle of that name.
+    pub fn release_cache_handle(&self, name: &str) -> Result<(), Stop> {
+        let release = self.0.release_cache_handle.ok_or(Stop::Missing)?;
+        // SAFETY: as in `served`.
+        call(Got::default(), |out| unsafe {
+            release(self.0.context, Text::within(name.as_bytes()), out)
+        })
+        .map(drop)
+    }
+
     pub fn check_sampling(&self, options: &GufoChatSampling) -> Result<(), Stop> {
         // SAFETY: as in `served`.
         call(Got::default(), |out| unsafe { (self.0.check_sampling)(self.0.context, options, out) })
@@ -452,6 +498,12 @@ impl Model {
                 reasoning_tokens: facts.reasoning_tokens,
                 incremental_prefill: facts.incremental_prefill,
                 cache_miss_reason: text(facts.cache_miss_reason),
+                named_cache: NamedCache {
+                    from_status: text(facts.cache_from_status),
+                    handle: text(facts.cache_handle),
+                    error: text(facts.cache_handle_error),
+                    scope: text(facts.cache_handle_scope),
+                },
                 logprobs: input(facts.logprobs, facts.logprobs_count)
                     .unwrap_or_default()
                     .iter()
@@ -512,6 +564,7 @@ pub struct LaneEnd {
     pub incremental_prefill: bool,
     pub cache_miss_reason: String,
     pub logprobs: Vec<Vec<Logprob>>,
+    pub named_cache: NamedCache,
     pub component_cache: Option<ComponentCache>,
 }
 
