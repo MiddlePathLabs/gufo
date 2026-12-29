@@ -482,7 +482,7 @@ void CheckFusedDecodeMixer(std::uint32_t tokens, bool with_inject,
     else
       q::HcCombine(ref.res.get(), d_block_out.get(), d_inject.get(), parts,
                    d_gamma.get(), ref.xn.get(), tokens, kHidden, kStreams, kEps,
-                   nullptr, true);
+                   nullptr, true, {}, nullptr, projection);
     // In groups of decode rows, as the unfused projections run.
     for (std::uint32_t t = 0; t < tokens; t += 8)
       q::SmallGemm(d_bf_down.get(), q::WeightType::kBF16,
@@ -1024,6 +1024,11 @@ int main() {
       for (std::uint32_t n = 2; n <= 9; ++n)
         CheckPerRowSteering<2560, 320>(n, ablate, n <= 8);
     }
+    // The same launches projecting every other row.
+    for (std::uint32_t n = 1; n <= 12; ++n)
+      for (bool with_moe : {false, true})
+        CheckFusedDecodeMixer<2048, 256>(n, true, 1.0F, MixerReference::Bf16,
+                                         with_moe, false, true);
     for (std::uint32_t n : {1U, 5U, 8U})
       CheckFusedDecodeMixer<2048, 256>(n, true, 1.0F, MixerReference::Scalar,
                                        true, false, true);
