@@ -10,8 +10,6 @@
 #include <bit>
 #include <cerrno>
 #include <chrono>
-#include <cstdio>
-#include <cstdlib>
 #include <cstring>
 #include <gufo/ext/experimental/ggml_dequant.hpp>
 #include <gufo/ext/platform/fs.hpp>
@@ -32,6 +30,7 @@ constexpr std::size_t kPage = 4096;
 constexpr std::size_t kWorkers = 128;
 constexpr std::size_t kReadBatch = 8;
 constexpr std::size_t kBatchJobs = 1024;
+constexpr std::size_t kCacheBytes = 128 * 1024 * 1024;
 // An idle SSD leaves its active power state: on a WD SN7100 a 4 KiB direct
 // read took 0.15 ms up to 24 ms after the previous one and 0.95 ms from
 // 33 ms on. A decode step is longer than that, so every token's gather paid
@@ -139,23 +138,6 @@ NgramTable::~NgramTable() {
   }
 }
 
-std::size_t NgramTable::CacheBudget(const char* value) noexcept {
-  // Digits only: strtoull alone would skip spaces and wrap a minus sign.
-  if (value == nullptr || *value < '0' || *value > '9') {
-    return kDefaultCacheBytes;
-  }
-  char* end = nullptr;
-  errno = 0;
-  const unsigned long long parsed = std::strtoull(value, &end, 10);
-  if (*end != '\0') {
-    return kDefaultCacheBytes;
-  }
-  if (errno == ERANGE || parsed > kMaxCacheBytes) {
-    return kMaxCacheBytes;
-  }
-  return static_cast<std::size_t>(parsed);
-}
-
 std::unique_ptr<NgramTable> NgramTable::Open(
     platform::PlatformFile file, std::uint64_t file_offset, std::uint64_t rows,
     std::uint32_t row_dim, core::GgmlType type, std::string* error_msg,
@@ -185,7 +167,7 @@ std::unique_ptr<NgramTable> NgramTable::OpenEncoded(
     std::uint32_t row_dim, std::size_t row_bytes, NgramRowDecoder decode,
     std::string* error_msg, NgramRowReader read_row, bool resident) {
   if (!decode || row_dim == 0 || row_bytes == 0 ||
-      (!resident && row_bytes > kDefaultCacheBytes)) {
+      (!resident && row_bytes > kCacheBytes)) {
     if (error_msg != nullptr) {
       *error_msg = "unsupported encoded n-gram table";
     }
@@ -208,10 +190,8 @@ std::unique_ptr<NgramTable> NgramTable::OpenRows(
   // Set before the resident load, which reads split rows through read_row.
   t->decode_ = std::move(decode);
   t->read_row_ = std::move(read_row);
-  const char* budget_env = std::getenv("GUFO_NGRAM_CACHE_BYTES");
   if (!resident) {
-    const std::size_t budget = CacheBudget(budget_env);
-    t->cache_count_ = std::bit_floor(budget / t->row_bytes_);
+    t->cache_count_ = std::bit_floor(kCacheBytes / t->row_bytes_);
     t->cache_entries_ = std::make_unique<CacheEntry[]>(t->cache_count_);
     t->cache_rows_.resize(t->cache_count_ * t->row_bytes_);
   }
@@ -229,13 +209,6 @@ std::unique_ptr<NgramTable> NgramTable::OpenRows(
       *error_msg = "cannot open bound n-gram table";
     }
     return nullptr;
-  }
-  if (!resident && budget_env != nullptr && *budget_env != '\0') {
-    std::fprintf(stderr,
-                 "gufo: n-gram row cache %.1f MiB (%zu rows of %zu bytes)\n",
-                 static_cast<double>(t->cache_count_ * t->row_bytes_) /
-                     (1024.0 * 1024.0),
-                 t->cache_count_, t->row_bytes_);
   }
   for (std::size_t i = 0; i < kWorkers; ++i) {
     t->workers_.emplace_back([raw = t.get()] { raw->Worker(); });
