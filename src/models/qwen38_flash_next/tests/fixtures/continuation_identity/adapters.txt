@@ -8,4 +8,4 @@ state_abi=qwen38-flash-next-rocm-session-v1
 payload_layout=qfn-rocm-session-snapshot-v21
 context_tokens=4096
 position_policy=absolute-v1
-adapters=projection-v1;layers=4-44;sha256=cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+adapters=writer-projection-v1;layers=8-33;sha256=cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc

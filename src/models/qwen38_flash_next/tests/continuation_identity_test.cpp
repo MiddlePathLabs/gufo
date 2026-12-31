@@ -43,7 +43,7 @@ void FlashCases() {
              4096, 4, 1, "absolute-v1", ext::kGgufIdentityScheme,
              ext::kGgufIdentityScheme, /*dflash2_fingerprint=*/{},
              ext::kGgufIdentityScheme,
-             "projection-v1;layers=4-44;sha256=" + std::string(64, 'c')));
+             "writer-projection-v1;layers=8-33;sha256=" + std::string(64, 'c')));
 }
 
 void Validation() {

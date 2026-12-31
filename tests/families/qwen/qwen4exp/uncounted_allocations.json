@@ -24,8 +24,8 @@
     },
     "rocm/executor.cpp": {
       "Create": [
-        3,
-        "a fixed table of the load, far below the runtime's share; the stage scratch is an extension's, never proven"
+        5,
+        "fixed tables of the load, far below the runtime's share (two are the optional writer projection's); the stage scratch is an extension's, never proven"
       ],
       "CreateSession": [
         1,

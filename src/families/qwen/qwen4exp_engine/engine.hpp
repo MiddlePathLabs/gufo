@@ -82,13 +82,11 @@ struct ModelOptions {
   /// Maximum proposals per cycle; acceptance history selects the length.
   std::uint32_t max_draft_tokens = kMaxMtpDraftTokens;
   std::string vision_model_path;
-  /// Optional runtime projection: a llama.cpp control-vector GGUF
-  /// (`direction.N`) or a writer projection GGUF (`projection.{mixer,ffn}.N`,
-  /// see projection.hpp). Empty leaves the feature off entirely and the
+  /// Optional runtime writer projection GGUF (`projection.{mixer,ffn}.N`, see
+  /// projection.hpp). Empty leaves the feature off entirely and the
   /// engine on today's code path.
   std::string projection_vector_path;
-  /// Inclusive steered layer range "LO-HI" at the FFN/MoE combine boundary;
-  /// empty selects every layer the file carries (1..L-1).
+  /// Inclusive steered layer range "LO-HI"; empty selects every layer.
   std::string projection_layers;
   /// Fixed serving capacity used by the calibrated MTP cost model. Keeping
   /// it independent of scheduler timing preserves seeded request replay.

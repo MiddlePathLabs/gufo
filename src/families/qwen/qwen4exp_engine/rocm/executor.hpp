@@ -230,7 +230,7 @@ private:
     GdnChainWords gdn_chain;     ///< the fused route's chained state
     /// A screened head's selections, one per logit row.
     qwen4exp_mmq_screen_selection screen[kScreenRows];
-    std::uint32_t projection;    ///< 1 steers this forward's FFN/MoE combines
+    std::uint32_t projection;    ///< 1 projects this forward's steered writers
   };
   struct MtpState {
     __half* k_cache{nullptr};
@@ -455,7 +455,7 @@ public:
     /// Watches the GPU while Synchronize waits for it.
     std::shared_ptr<gufo::distributed::TpCommunicator> communicator;
     /// Optional runtime projection (see projection.hpp). Null leaves every
-    /// combine on the stock code path.
+    /// pass on the stock code path.
     const ProjectionVector* projection{nullptr};
   };
 
@@ -1296,8 +1296,7 @@ private:
   bool HcMixBatch(const DeviceMixer& m, const float* res, bool normed,
                   float* mixed, float* inject, std::uint32_t rows,
                   std::string* error) const;
-  void CombineBatch(float* res, const float* gamma, std::uint32_t rows,
-                    const ProjectionArgs& proj = {}) const;
+  void CombineBatch(float* res, const float* gamma, std::uint32_t rows) const;
   /// Residual update by the block output plus the grouped norm for the next
   /// mixer (`gamma`); wide batches write it as F16 and tiled Q8. With that
   /// mixer's F32 `inject_w`, the fused MoE combine also leaves its inject
@@ -1307,16 +1306,7 @@ private:
   void Combine(float* res, const float* gamma, std::uint32_t n_tokens,
                const float* inject_w = nullptr,
                const DeviceMixer* next = nullptr,
-               const ProjectionArgs& proj = {},
                const WriterProjectionArgs& writer = {}) const;
-  /// The projection operands for layer `il`'s FFN/MoE combine in `session`:
-  /// a null dir when no vector is loaded, the layer sits outside the steered
-  /// range, or its scale is zero. `enable` is the session's control word, so
-  /// captured decode graphs reread the toggle at execution.
-  ProjectionArgs ProjectionFor(std::uint32_t il, const Session& session) const;
-  /// The batch-decode counterpart of ProjectionFor: the enable is the
-  /// per-row array ForwardBatchImpl fills from each item's session.
-  ProjectionArgs ProjectionRowsFor(std::uint32_t il) const;
   /// Whether a loaded writer projection steers layer `il`'s `site` writer.
   bool WriterSteered(std::uint32_t il, WriterSite site) const;
   /// The writer projection operands of layer `il`'s `site` writer (a null
@@ -2230,11 +2220,7 @@ private:
   ArgmaxCandidate* greedy_mapped_{nullptr};
   /// The model geometry allows the wide mixer route (see Combine).
   bool wide_mixer_{false};
-  /// Optional residual-stream projection: device unit directions
-  /// [layers][hidden] with per-layer scales, applied by the steered
-  /// FFN/MoE combines. Null directions disable every projection branch.
-  float* projection_dirs_{nullptr};
-  std::vector<float> projection_scales_;
+  /// Inclusive layer range the writer projection steers.
   std::uint32_t projection_first_{0};
   std::uint32_t projection_last_{0};
   /// Mapped pinned per-row enables ([max_batch]) for multi-session batch
@@ -2242,7 +2228,7 @@ private:
   /// kernels read the device alias `projection_rows_`.
   std::uint32_t* projection_rows_host_{nullptr};
   std::uint32_t* projection_rows_{nullptr};
-  /// Optional writer projection (ProjectionKind::kWriter): device bases
+  /// Optional writer projection (null when none is loaded): device bases
   /// [layers][kWriterSites][kWriterRank][hidden] and host strengths
   /// [layers][kWriterSites], over projection_first_..projection_last_.
   float* writer_basis_{nullptr};
@@ -2327,7 +2313,6 @@ private:
     hip::SteeringTerm steer{};
     /// Per-token steering coefficients [n] for a mixed steering batch, or null.
     const float* steer_scales{nullptr};
-    ProjectionArgs proj;
   };
   mutable PendingCombine pending_combine_;
   mutable std::vector<std::uint32_t> hook_layers_;

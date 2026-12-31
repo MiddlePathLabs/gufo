@@ -336,10 +336,7 @@ bool Executor::Forward(Session& session, std::span<const std::int32_t> tokens,
   gdn_table_ = session.rollback_table_;
   gdn_layers_ = session.linear_.data();
   control_host_->projection =
-      (projection_dirs_ != nullptr || writer_basis_ != nullptr) &&
-              session.projection_enabled_
-          ? 1u
-          : 0u;
+      writer_basis_ != nullptr && session.projection_enabled_ ? 1u : 0u;
   // Sparse selection only changes the result once a query can see more
   // than the token budget; every layer of this model shares one ratio.
   const bool sparse = c.compress_ratio > 0 && start_pos + n > c.indexer_top_k;
@@ -902,7 +899,6 @@ bool Executor::ForwardBody(Session& session, std::uint32_t n,
       // next_norm is null before a PLE layer).
       Combine(s_.res, next_norm, rows, next_inject,
               il + 1 < end_layer ? &layers[il + 1].hc_attn : nullptr,
-              ProjectionFor(il, session),
               WriterFor(il, WriterSite::kFfn, session));
       return true;
     };
@@ -1128,7 +1124,7 @@ bool Executor::FfnOutput(const DeviceLayer& l, std::uint32_t rows,
                        shexp_half) &&
                       !HasSharedInputLora(l) && !Int8Experts(l);
   Combine(s_.res, l.hc_ffn.norm.f32(), rows, InjectWeights(l.hc_ffn),
-          &l.hc_ffn, {}, mixer_writer);
+          &l.hc_ffn, mixer_writer);
   mix_next_ = &l.router;
   const bool mixed_ok = HcMix(l.hc_ffn, s_.res, true, s_.mixed, s_.inject, rows,
                               error_msg, no_f32 && shexp_half, no_f32);

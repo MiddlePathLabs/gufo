@@ -19,8 +19,6 @@ constexpr std::string_view kWriterPrefix = "projection.";
 constexpr std::string_view kWriterSiteNames[kWriterSites] = {"mixer", "ffn"};
 // A basis this far from orthonormal is not the projector of its span.
 constexpr double kOrthonormalTolerance = 1e-3;
-// Norms this close to one are unit directions written in F32.
-constexpr double kUnitNormTolerance = 1e-3;
 
 bool Fail(std::string* error_msg, const std::string& message) {
   if (error_msg != nullptr) {
@@ -53,107 +51,6 @@ void HashValues(crypto::Sha256Hasher& hasher, std::span<const T> values) {
 
 }  // namespace
 
-bool LoadControlVector(const std::string& path, std::uint32_t num_layers,
-                       std::uint32_t hidden, std::string_view expected_hint,
-                       ProjectionVector* out, std::string* error_msg,
-                       std::string* warning) {
-  if (out == nullptr) {
-    return Fail(error_msg, "projection output is null");
-  }
-  std::string open_error;
-  auto reader = core::GgufReader::OpenFile(path, &open_error);
-  if (reader == nullptr) {
-    return Fail(error_msg,
-                "cannot open projection vector " + path + ": " + open_error);
-  }
-  // Warn only when the file names a different source model; a file without
-  // the key loads silently.
-  if (const auto hint = reader->GetMetadataString("controlvector.model_hint");
-      hint.has_value() && *hint != expected_hint) {
-    Warn(warning, "projection vector " + path + " declares model_hint '" +
-                      std::string(*hint) + "' but this model is '" +
-                      std::string(expected_hint) + "'");
-  }
-  for (const auto& tensor : reader->GetTensors()) {
-    if (!tensor.name.starts_with(kDirectionPrefix)) {
-      continue;
-    }
-    std::uint32_t il = 0;
-    if (!ParseUint(tensor.name.substr(kDirectionPrefix.size()), &il) ||
-        il == 0 || il >= num_layers) {
-      Warn(warning, "ignoring " + std::string(tensor.name) +
-                        ": this model steers direction.1..direction." +
-                        std::to_string(num_layers > 0 ? num_layers - 1 : 0));
-    }
-  }
-  out->directions.assign(static_cast<std::size_t>(num_layers) * hidden, 0.0F);
-  out->scales.assign(num_layers, 0.0F);
-  std::uint32_t found = 0;
-  std::string non_unit;
-  for (std::uint32_t il = 1; il < num_layers; ++il) {
-    const std::string name = std::string(kDirectionPrefix) + std::to_string(il);
-    const core::GgufTensorInfo* info = reader->FindTensor(name);
-    if (info == nullptr) {
-      continue;
-    }
-    if (info->type != core::GgmlType::kF32 || info->ElementCount() != hidden) {
-      return Fail(error_msg, name + " must be F32 with " +
-                                 std::to_string(hidden) + " elements");
-    }
-    // GGUF only aligns tensor data to general.alignment; copy before reading
-    // it as floats.
-    float* row = out->directions.data() + static_cast<std::size_t>(il) * hidden;
-    std::memcpy(row, info->data,
-                static_cast<std::size_t>(hidden) * sizeof(float));
-    // A non-finite element marks a corrupt file; steering with it would
-    // turn every projected residual into NaN.
-    if (!std::all_of(row, row + hidden,
-                     [](float x) { return std::isfinite(x); })) {
-      return Fail(error_msg, name + " contains non-finite values");
-    }
-    double square_norm = 0.0;
-    for (std::uint32_t i = 0; i < hidden; ++i) {
-      square_norm += static_cast<double>(row[i]) * static_cast<double>(row[i]);
-    }
-    const double norm = std::sqrt(square_norm);
-    if (norm == 0.0) {
-      Warn(warning, "ignoring " + name + ": zero direction");
-      continue;
-    }
-    const auto scale = static_cast<float>(norm);
-    if (!std::isfinite(scale)) {
-      return Fail(error_msg, name + " has a norm beyond the F32 range");
-    }
-    // Divide in double: the reciprocal of a tiny norm overflows F32.
-    for (std::uint32_t i = 0; i < hidden; ++i) {
-      row[i] = static_cast<float>(static_cast<double>(row[i]) / norm);
-    }
-    out->scales[il] = scale;
-    ++found;
-    if (std::abs(norm - 1.0) > kUnitNormTolerance) {
-      non_unit += (non_unit.empty() ? "" : ", ") + std::to_string(il);
-    }
-  }
-  if (found == 0) {
-    return Fail(error_msg, "projection vector " + path +
-                               " carries no usable direction.N tensors");
-  }
-  if (!non_unit.empty()) {
-    Warn(warning, "projection vector " + path +
-                      " has non-unit directions at layers " + non_unit +
-                      "; their norm scales the update, so it no longer removes "
-                      "exactly the component along the direction");
-  }
-  out->kind = ProjectionKind::kResidual;
-  out->writer_basis.clear();
-  out->writer_scales.clear();
-  out->num_layers = num_layers;
-  out->hidden = hidden;
-  out->first_layer = 1;
-  out->last_layer = num_layers - 1;
-  return true;
-}
-
 bool LoadWriterProjection(const std::string& path, std::uint32_t num_layers,
                           std::uint32_t hidden, std::string_view expected_hint,
                           ProjectionVector* out, std::string* error_msg,
@@ -173,8 +70,11 @@ bool LoadWriterProjection(const std::string& path, std::uint32_t num_layers,
                       std::string(*hint) + "' but this model is '" +
                       std::string(expected_hint) + "'");
   }
+  bool control_vector = false;
   // Names this model reads; anything else under the prefix is reported.
   for (const auto& tensor : reader->GetTensors()) {
+    control_vector =
+        control_vector || tensor.name.starts_with(kDirectionPrefix);
     if (!tensor.name.starts_with(kWriterPrefix)) {
       continue;
     }
@@ -266,43 +166,22 @@ bool LoadWriterProjection(const std::string& path, std::uint32_t num_layers,
   }
   if (found == 0) {
     return Fail(error_msg, "writer projection " + path +
-                               " carries no usable projection.* writer");
+                               " carries no usable projection.* writer" +
+                               (control_vector ? "; it is a control vector, "
+                                                 "which --steering-ablation "
+                                                 "loads"
+                                               : ""));
   }
   if (!skewed.empty()) {
     Warn(warning, "writer projection " + path +
                       " has non-orthonormal bases (" + skewed +
                       "); the update applies them as stored");
   }
-  out->kind = ProjectionKind::kWriter;
-  out->directions.clear();
-  out->scales.clear();
   out->num_layers = num_layers;
   out->hidden = hidden;
   out->first_layer = 0;
   out->last_layer = num_layers - 1;
   return true;
-}
-
-bool LoadProjection(const std::string& path, std::uint32_t num_layers,
-                    std::uint32_t hidden, std::string_view expected_hint,
-                    ProjectionVector* out, std::string* error_msg,
-                    std::string* warning) {
-  std::string open_error;
-  bool writer = false;
-  {
-    auto reader = core::GgufReader::OpenFile(path, &open_error);
-    if (reader == nullptr) {
-      return Fail(error_msg,
-                  "cannot open projection vector " + path + ": " + open_error);
-    }
-    for (const auto& tensor : reader->GetTensors()) {
-      writer = writer || tensor.name.starts_with(kWriterPrefix);
-    }
-  }
-  return writer ? LoadWriterProjection(path, num_layers, hidden, expected_hint,
-                                       out, error_msg, warning)
-                : LoadControlVector(path, num_layers, hidden, expected_hint,
-                                    out, error_msg, warning);
 }
 
 bool SelectProjectionLayers(std::string_view spec, ProjectionVector* projection,
@@ -311,10 +190,8 @@ bool SelectProjectionLayers(std::string_view spec, ProjectionVector* projection,
     return Fail(error_msg, "no projection vector is loaded");
   }
   const std::uint32_t max_layer = projection->num_layers - 1;
-  const std::uint32_t min_layer =
-      projection->kind == ProjectionKind::kWriter ? 0 : 1;
   if (spec.empty()) {
-    projection->first_layer = min_layer;
+    projection->first_layer = 0;
     projection->last_layer = max_layer;
     return true;
   }
@@ -326,10 +203,9 @@ bool SelectProjectionLayers(std::string_view spec, ProjectionVector* projection,
     return Fail(error_msg,
                 "projection layers '" + std::string(spec) + "' must be LO-HI");
   }
-  if (lo < min_layer || lo > hi || hi > max_layer) {
+  if (lo > hi || hi > max_layer) {
     return Fail(error_msg, "projection layers '" + std::string(spec) +
-                               "' must satisfy " + std::to_string(min_layer) +
-                               " <= LO <= HI <= " +
+                               "' must satisfy 0 <= LO <= HI <= " +
                                std::to_string(max_layer));
   }
   projection->first_layer = lo;
@@ -339,24 +215,15 @@ bool SelectProjectionLayers(std::string_view spec, ProjectionVector* projection,
 
 std::string ProjectionFingerprint(const ProjectionVector& projection) {
   crypto::Sha256Hasher hasher;
-  if (projection.kind == ProjectionKind::kWriter) {
-    // A distinct domain: a writer file never shares a residual identity.
-    constexpr std::string_view kDomain = "qwen4-writer-projection-v1";
-    hasher.Update({reinterpret_cast<const std::uint8_t*>(kDomain.data()),
-                   kDomain.size()});
-    const std::uint32_t shape[] = {projection.num_layers, projection.hidden,
-                                   projection.first_layer,
-                                   projection.last_layer, kWriterRank};
-    HashValues(hasher, std::span<const std::uint32_t>(shape));
-    HashValues(hasher, std::span<const float>(projection.writer_scales));
-    HashValues(hasher, std::span<const float>(projection.writer_basis));
-    return hasher.FinishHex();
-  }
+  constexpr std::string_view kDomain = "qwen4-writer-projection-v1";
+  hasher.Update(
+      {reinterpret_cast<const std::uint8_t*>(kDomain.data()), kDomain.size()});
   const std::uint32_t shape[] = {projection.num_layers, projection.hidden,
-                                 projection.first_layer, projection.last_layer};
+                                 projection.first_layer, projection.last_layer,
+                                 kWriterRank};
   HashValues(hasher, std::span<const std::uint32_t>(shape));
-  HashValues(hasher, std::span<const float>(projection.scales));
-  HashValues(hasher, std::span<const float>(projection.directions));
+  HashValues(hasher, std::span<const float>(projection.writer_scales));
+  HashValues(hasher, std::span<const float>(projection.writer_basis));
   return hasher.FinishHex();
 }
 

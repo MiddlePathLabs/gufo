@@ -225,7 +225,7 @@ behaved alike: 41 against 36 of 100 harmful prompts hit a refusal marker
 (99 with neither), first-token KL between them was 0.003 on harmless prompts,
 and stock and steered requests still share decode passes when the vector is
 the only registration. Qwen4-35B-A3B keeps
-[its projection](../qwen4-35b-a3b/README.md#runtime-residual-projection).
+its rank-2 [writer projection](../qwen4-35b-a3b/README.md#runtime-writer-projection).
 
 ## Images
 

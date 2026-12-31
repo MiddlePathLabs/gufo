@@ -239,9 +239,9 @@ std::shared_ptr<Model> Model::Load(
   }
   if (!options.projection_vector_path.empty()) {
     std::string warning;
-    if (!LoadProjection(options.projection_vector_path, c.num_layers,
-                        c.hidden_size, "qwen4exp", &m->projection_, error_msg,
-                        &warning)) {
+    if (!LoadWriterProjection(options.projection_vector_path, c.num_layers,
+                              c.hidden_size, "qwen4exp", &m->projection_,
+                              error_msg, &warning)) {
       return nullptr;
     }
     if (!SelectProjectionLayers(options.projection_layers, &m->projection_,
@@ -526,11 +526,7 @@ std::string Model::ProjectionAdapterIdentity() const {
   if (!projection_loaded_) {
     return "none";
   }
-  const char* scheme = projection_.kind == ProjectionKind::kWriter
-                           ? "writer-projection-v1"
-                           : "projection-v1";
-  return std::string(scheme) +
-         ";layers=" + std::to_string(projection_.first_layer) +
+  return "writer-projection-v1;layers=" + std::to_string(projection_.first_layer) +
          "-" + std::to_string(projection_.last_layer) +
          ";sha256=" + ProjectionFingerprint(projection_);
 }

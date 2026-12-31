@@ -169,12 +169,13 @@ void HcMixEpilogueVec4F16(const __half* xn, const float* gate,
                           hipStream_t stream, std::size_t half_stride = 0,
                           std::size_t xn_pad = 0);
 
-/// Operands of the optional writer-level projection (projection.hpp,
-/// ProjectionKind::kWriter): a writer output row `y` becomes
+/// Operands of the optional writer-level projection (projection.hpp): a writer output row `y` becomes
 /// `y - scale * B (B^T y)` before any combine injects it into the streams.
 /// `basis` is this writer's B as `rank` rows of [hidden] (rank 2; a rank-1
-/// file has a zero second row). `enable` / `enable_rows` work as in
-/// ProjectionArgs; a null basis or a zero enable leaves the row untouched.
+/// file has a zero second row). `enable` is a device word reread at execution
+/// so a captured graph switches per forward (Session::Control::projection);
+/// `enable_rows` ([rows]) is the multi-session batch alternative. A null basis
+/// or a zero enable leaves the row untouched.
 struct WriterProjectionArgs {
   const float* basis{nullptr};
   const std::uint32_t* enable{nullptr};
@@ -193,15 +194,12 @@ void WriterProject(float* x, std::uint32_t rows, std::uint32_t hidden,
 /// updated residual into `xn`.
 /// `inject` is [t][s][inject_parts] partial sums (1 part for a plain GEMM).
 /// Concatenated decode requests retain scalar reduction with `decode=true`.
-/// A non-null `proj.dir` with a nonzero enable projects each updated stream
-/// (`h <- h - scale * (h . dir) * dir`) after the write, before the norm.
 void HcCombine(float* res, const float* block_out, const float* inject,
                std::uint32_t inject_parts, const float* gamma, float* xn,
                std::uint32_t n_tokens, std::uint32_t hidden,
                std::uint32_t streams, float eps, hipStream_t stream,
                bool decode = false, const hip::SteeringTerm& steer = {},
-               const float* steer_scales = nullptr,
-               const ProjectionArgs& proj = {});
+               const float* steer_scales = nullptr);
 /// The one-block-per-stream HcCombine that also writes xn's Q8_1 rows (as
 /// qwen4exp_mmq_quantize_q8_1 would) to `xn_q8` for a small-batch mixer down
 /// projection. False, with nothing launched, without `gamma` or unless
@@ -211,8 +209,7 @@ bool HcCombineQ8_1(float* res, const float* block_out, const float* inject,
                    void* xn_q8, std::uint32_t n_tokens, std::uint32_t hidden,
                    std::uint32_t streams, float eps, hipStream_t stream,
                    const hip::SteeringTerm& steer = {},
-                   const float* steer_scales = nullptr,
-                   const ProjectionArgs& proj = {});
+                   const float* steer_scales = nullptr);
 /// HcMixQ8Fused, the fused decode mixer (HcFusedMix), is a Qwen4expOps entry.
 /// HcCombine writing the normalized output as F16, the width the next
 /// mixer's projection and epilogue consume on the F16 mixer input route.
@@ -239,8 +236,7 @@ bool HcCombineF16(float* res, const float* block_out, const float* inject,
                   float* defer_w = nullptr, float* inject_out = nullptr,
                   const float* inject_w = nullptr,
                   const std::uint16_t* res16 = nullptr,
-                  const hip::SteeringTerm& steer = {}, std::size_t xn_pad = 0,
-                  const ProjectionArgs& proj = {});
+                  const hip::SteeringTerm& steer = {}, std::size_t xn_pad = 0);
 /// res16 (BF16 bits of `count` residual values, count % 4 == 0) as F32.
 void ExpandRes16(const std::uint16_t* src, float* dst, std::size_t count,
                  hipStream_t stream);
@@ -277,8 +273,7 @@ bool HcCombineMoeF16(
     float* inject_out = nullptr, const float* inject_w = nullptr,
     std::uint16_t* res16 = nullptr, bool res16_in = false,
     const hip::SteeringTerm& steer = {}, std::size_t xn_pad = 0,
-    std::size_t expert_stride = 0,
-    const ProjectionArgs& proj = {}, const WriterProjectionArgs& writer = {});
+    std::size_t expert_stride = 0, const WriterProjectionArgs& writer = {});
 /// The same for F32 expert rows.
 bool HcCombineMoeF32(
     float* res, const float* expert_out, const float* weights,
@@ -290,8 +285,7 @@ bool HcCombineMoeF32(
     float* inject_out = nullptr, const float* inject_w = nullptr,
     std::uint16_t* res16 = nullptr, bool res16_in = false,
     const hip::SteeringTerm& steer = {}, std::size_t xn_pad = 0,
-    std::size_t expert_stride = 0,
-    const ProjectionArgs& proj = {}, const WriterProjectionArgs& writer = {});
+    std::size_t expert_stride = 0, const WriterProjectionArgs& writer = {});
 
 /// x[i] = silu(x[i] * scale), in place over `count` floats.
 void SiluScale(float* x, float scale, std::size_t count, hipStream_t stream);

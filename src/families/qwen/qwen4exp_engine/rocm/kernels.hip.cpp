@@ -351,8 +351,7 @@ __global__ void HcCombineKernel(float* res, const float* block_out,
                                 const float* gamma, XnT* xn, void* xn_q8,
                                 std::uint32_t hidden, std::uint32_t streams,
                                 float eps, void* xn_q8_1,
-                                hip::SteeringTerm steer, ProjectionArgs proj,
-                                Extra... extra) {
+                                hip::SteeringTerm steer, Extra... extra) {
   constexpr bool kPerRowSteer = sizeof...(Extra) != 0;
   __shared__ float shared[32];
   // The steering projection's partials (SteerRowScale).
@@ -365,12 +364,6 @@ __global__ void HcCombineKernel(float* res, const float* block_out,
   float* dst = res + base;
   const float* src = block_out + static_cast<std::size_t>(t) * hidden;
   const float* g = gamma + static_cast<std::size_t>(s) * hidden;
-  // The projection is uniform per block: a scalar enable word read at
-  // execution (graph-safe) or this token's row of the batch enables.
-  const bool project = proj.dir != nullptr &&
-                     (proj.enable_rows != nullptr
-                          ? proj.enable_rows[t] != 0
-                          : (proj.enable != nullptr && *proj.enable != 0));
   // A row of up to kHeld elements per thread stays in registers between the
   // two passes, every read issued up front (a strided loop of loads behind
   // stores to `res` would wait out each one): the inject partials first, as
@@ -408,49 +401,13 @@ __global__ void HcCombineKernel(float* res, const float* block_out,
     const float w =
         2.0f * SigmoidF(inject_sum.Sum() / static_cast<float>(streams));
     float ss = 0.0f;
-    if (project) {
-      // write -> project -> norm: the updated row loses its direction
-      // component before the square accumulation consumes it. One extra
-      // block-wide dot over the register-resident row, one extra BlockSum.
-      float dv[kHeld];
 #pragma unroll
-      for (std::uint32_t c = 0; c < kHeld; ++c) {
-        const std::uint32_t i = threadIdx.x + c * blockDim.x;
-        const std::uint32_t k = i < hidden ? i : hidden - 1;
-        dv[c] = proj.dir[k];
-      }
-#pragma unroll
-      for (std::uint32_t c = 0; c < kHeld; ++c) {
+    for (std::uint32_t c = 0; c < kHeld; ++c) {
+      const std::uint32_t i = threadIdx.x + c * blockDim.x;
+      if (i < hidden) {
         r[c] = r[c] + b[c] * w;
-      }
-      float dot = 0.0f;
-#pragma unroll
-      for (std::uint32_t c = 0; c < kHeld; ++c) {
-        const std::uint32_t i = threadIdx.x + c * blockDim.x;
-        if (i < hidden) {
-          dot = Materialize(dot + r[c] * dv[c]);
-        }
-      }
-      dot = BlockSum(dot, shared);
-      const float k = dot * proj.scale;
-#pragma unroll
-      for (std::uint32_t c = 0; c < kHeld; ++c) {
-        const std::uint32_t i = threadIdx.x + c * blockDim.x;
-        if (i < hidden) {
-          r[c] = __fmaf_rn(-k, dv[c], r[c]);
-          dst[i] = r[c];
-          ss = Materialize(ss + r[c] * r[c]);
-        }
-      }
-    } else {
-#pragma unroll
-      for (std::uint32_t c = 0; c < kHeld; ++c) {
-        const std::uint32_t i = threadIdx.x + c * blockDim.x;
-        if (i < hidden) {
-          r[c] = r[c] + b[c] * w;
-          dst[i] = r[c];
-          ss = Materialize(ss + r[c] * r[c]);
-        }
+        dst[i] = r[c];
+        ss = Materialize(ss + r[c] * r[c]);
       }
     }
     if (gamma == nullptr) {
@@ -491,7 +448,7 @@ __global__ void HcCombineKernel(float* res, const float* block_out,
                                      steer, hidden, steer_partial);
   }
   float ss = 0.0f;
-  const auto block_value = [&](std::uint32_t i) {
+  for (std::uint32_t i = threadIdx.x; i < hidden; i += blockDim.x) {
     float b = src[i];
     if constexpr (kPerRowSteer) {
       const float steer_coeff = FirstSteerScales(extra...)[t];
@@ -503,31 +460,9 @@ __global__ void HcCombineKernel(float* res, const float* block_out,
     } else if constexpr (kSteer) {
       b = hip::SteerElement(b, steer_scale, steer, i);
     }
-    return b;
-  };
-  if (project) {
-    // The strided rows of a geometry beyond kHeld registers: update and
-    // dot, reduce, subtract in place, then square the projected residual.
-    float dot = 0.0f;
-    for (std::uint32_t i = threadIdx.x; i < hidden; i += blockDim.x) {
-      const float v = dst[i] + block_value(i) * w;
-      dst[i] = v;
-      dot += v * proj.dir[i];
-    }
-    dot = BlockSum(dot, shared);
-    const float k = dot * proj.scale;
-    for (std::uint32_t i = threadIdx.x; i < hidden; i += blockDim.x) {
-      dst[i] = __fmaf_rn(-k, proj.dir[i], dst[i]);
-    }
-    for (std::uint32_t i = threadIdx.x; i < hidden; i += blockDim.x) {
-      ss += dst[i] * dst[i];
-    }
-  } else {
-    for (std::uint32_t i = threadIdx.x; i < hidden; i += blockDim.x) {
-      const float v = dst[i] + block_value(i) * w;
-      dst[i] = v;
-      ss += v * v;
-    }
+    const float v = dst[i] + b * w;
+    dst[i] = v;
+    ss += v * v;
   }
   if (gamma == nullptr) {
     return;
@@ -634,23 +569,6 @@ __device__ __forceinline__ void StoreRes4(std::uint16_t* p, float4 v) {
                                        Bf16Bits(v.z) | (Bf16Bits(v.w) << 16)};
 }
 
-/// One direction-dot and square order for every steered combine. Each
-/// thread meets the same elements of a stream in the same order in
-/// HcCombineVec4Kernel and HcCombineMoeF16Kernel, so pinning the per-float4
-/// terms and their accumulation keeps the deferred MoE route bit-identical
-/// to the separate-store route, as the unsteered square sums are.
-__device__ __forceinline__ float ProjectionDot4(float4 v, float4 d) {
-  return __fmaf_rn(
-      v.w, d.w, __fmaf_rn(v.z, d.z, __fmaf_rn(v.y, d.y, __fmul_rn(v.x, d.x))));
-}
-
-__device__ __forceinline__ float ProjectionSquares4(float4 n, float ss) {
-  ss = __fmaf_rn(n.x, n.x, ss);
-  ss = __fmaf_rn(n.y, n.y, ss);
-  ss = __fmaf_rn(n.z, n.z, ss);
-  return __fmaf_rn(n.w, n.w, ss);
-}
-
 /// The steering scale of block output row `src` for thread `tx` of a
 /// kThreads part of a block (SteerRowScale: SteerKernel's order, through the
 /// part's kThreads floats `partial`). `width` 0 (a part past the last token)
@@ -697,8 +615,7 @@ __global__ void HcCombineVec4Kernel(
     std::uint32_t hidden, float eps, float* defer_w,
     const float* inject_w = nullptr, float* inject_out = nullptr,
     std::uint32_t n_tokens = ~0U, hip::SteeringTerm steer = {},
-    std::size_t xn_pad = 0,
-    ProjectionArgs proj = {}) {
+    std::size_t xn_pad = 0) {
   constexpr std::uint32_t kStreams = 4;
   // kHalves tokens per block, one per 256-thread part, as in
   // HcCombineMoeF16Kernel: the parts share the gamma and inject reads.
@@ -746,119 +663,30 @@ __global__ void HcCombineVec4Kernel(
   if constexpr (kSteer)
     steer_scale =
         SteerScale4(src, steer, tok_live ? hidden : 0, tx, steer_partial);
-  // A deferring combine is always an attention boundary; only the FFN
-  // boundary carries a direction.
-  const bool project = !kDefer && proj.dir != nullptr &&
-                     (proj.enable_rows != nullptr
-                          ? proj.enable_rows[t] != 0
-                          : (proj.enable != nullptr && *proj.enable != 0));
-  // The projection's reductions take block barriers, so with kHalves tokens
-  // per block every part takes the projected route when any part projects; a
-  // part whose token does not project subtracts nothing (coeff 0, exact).
-  bool project_block = project;
-  if constexpr (kHalves > 1 && !kDefer) {
-    project_block = __syncthreads_or(project) != 0;
-  }
   float4 v[kMaxChunks];
   float ss[kStreams] = {0.0F, 0.0F, 0.0F, 0.0F};
-  if (project_block) {
-    // write -> project -> norm across the whole four-stream row: pass one
-    // forms the update in registers and reduces each stream's direction
-    // dot; pass two removes the component, stores and squares.
-    float dot[kStreams] = {0.0F, 0.0F, 0.0F, 0.0F};
 #pragma unroll
-    for (std::uint32_t c = 0; c < kMaxChunks; ++c) {
-      const std::uint32_t e = (c * kThreads + tx) * 4;
-      v[c] = float4{0.0F, 0.0F, 0.0F, 0.0F};
-      if (e < limit) {
-        const std::uint32_t s = e / hidden;
-        const std::uint32_t i = e - (s * hidden);
-        const float ws = w[s];
-        const float4 r = LoadRes4(dst + e);
-        float4 b = *reinterpret_cast<const float4*>(src + i);
-        if constexpr (kSteer)
-          b = Steer4(b, steer_scale, steer, i);
-        v[c] = float4{r.x + b.x * ws, r.y + b.y * ws, r.z + b.z * ws,
-                      r.w + b.w * ws};
-        const float4 d = *reinterpret_cast<const float4*>(proj.dir + i);
-        const float pd = ProjectionDot4(v[c], d);
-#pragma unroll
-        for (std::uint32_t k = 0; k < kStreams; ++k) {
-          if (k == s)
-            dot[k] = __fadd_rn(dot[k], pd);
-        }
-      }
-    }
-    const std::uint32_t lane = tx & 31u;
-    const std::uint32_t wave = tx >> 5u;
-#pragma unroll
-    for (std::uint32_t k = 0; k < kStreams; ++k) {
-      dot[k] = WaveSum(dot[k]);
-      if (lane == 0) {
-        shared[k][wave] = dot[k];
-      }
-    }
-    __syncthreads();
-    float coeff[kStreams];
-#pragma unroll
-    for (std::uint32_t k = 0; k < kStreams; ++k) {
-      float total = 0.0F;
-      for (std::uint32_t q = 0; q < kThreads / 32; ++q) {
-        total += shared[k][q];
-      }
-      coeff[k] = project ? total * proj.scale : 0.0F;
-    }
-    __syncthreads();  // shared is reused by the square reduction below
-#pragma unroll
-    for (std::uint32_t c = 0; c < kMaxChunks; ++c) {
-      const std::uint32_t e = (c * kThreads + tx) * 4;
-      if (e < limit) {
-        const std::uint32_t s = e / hidden;
-        const std::uint32_t i = e - (s * hidden);
-        const float4 d = *reinterpret_cast<const float4*>(proj.dir + i);
-        v[c] = float4{__fmaf_rn(-coeff[s], d.x, v[c].x),
-                      __fmaf_rn(-coeff[s], d.y, v[c].y),
-                      __fmaf_rn(-coeff[s], d.z, v[c].z),
-                      __fmaf_rn(-coeff[s], d.w, v[c].w)};
+  for (std::uint32_t c = 0; c < kMaxChunks; ++c) {
+    const std::uint32_t e = (c * kThreads + tx) * 4;
+    v[c] = float4{0.0F, 0.0F, 0.0F, 0.0F};
+    if (e < limit) {
+      const std::uint32_t s = e / hidden;
+      const std::uint32_t i = e - (s * hidden);
+      const float ws = w[s];
+      const float4 r = LoadRes4(dst + e);
+      float4 b = *reinterpret_cast<const float4*>(src + i);
+      if constexpr (kSteer)
+        b = Steer4(b, steer_scale, steer, i);
+      v[c] = float4{r.x + b.x * ws, r.y + b.y * ws, r.z + b.z * ws,
+                    r.w + b.w * ws};
+      if constexpr (!kDefer) {
         StoreRes4(dst + e, v[c]);
-        // A part that does not project squares as the plain route does.
-        const float sq = v[c].x * v[c].x + v[c].y * v[c].y + v[c].z * v[c].z +
-                         v[c].w * v[c].w;
-#pragma unroll
-        for (std::uint32_t k = 0; k < kStreams; ++k) {
-          if (project) {
-            if (k == s)
-              ss[k] = ProjectionSquares4(v[c], ss[k]);
-          } else {
-            ss[k] += (k == s) ? sq : 0.0F;
-          }
-        }
       }
-    }
-  } else {
+      const float sq =
+          v[c].x * v[c].x + v[c].y * v[c].y + v[c].z * v[c].z + v[c].w * v[c].w;
 #pragma unroll
-    for (std::uint32_t c = 0; c < kMaxChunks; ++c) {
-      const std::uint32_t e = (c * kThreads + tx) * 4;
-      v[c] = float4{0.0F, 0.0F, 0.0F, 0.0F};
-      if (e < limit) {
-        const std::uint32_t s = e / hidden;
-        const std::uint32_t i = e - (s * hidden);
-        const float ws = w[s];
-        const float4 r = LoadRes4(dst + e);
-        float4 b = *reinterpret_cast<const float4*>(src + i);
-        if constexpr (kSteer)
-          b = Steer4(b, steer_scale, steer, i);
-        v[c] = float4{r.x + b.x * ws, r.y + b.y * ws, r.z + b.z * ws,
-                      r.w + b.w * ws};
-        if constexpr (!kDefer) {
-          StoreRes4(dst + e, v[c]);
-        }
-        const float sq = v[c].x * v[c].x + v[c].y * v[c].y + v[c].z * v[c].z +
-                         v[c].w * v[c].w;
-#pragma unroll
-        for (std::uint32_t k = 0; k < kStreams; ++k) {
-          ss[k] += (k == s) ? sq : 0.0F;
-        }
+      for (std::uint32_t k = 0; k < kStreams; ++k) {
+        ss[k] += (k == s) ? sq : 0.0F;
       }
     }
   }
@@ -1110,14 +938,11 @@ __global__ void WriterMoeCorrectF16Kernel(
 /// With kSteer, the block output (the MoE write) is steered by `steer`: the
 /// block builds the whole row first, reduces its projection, then applies
 /// the update. A prior (deferred mixer) row is read already steered.
-/// kProject compiles the projection branch in only for executors that loaded
-/// a vector: its registers would otherwise cost the plain build occupancy.
 template<
     bool kNormalize, bool kPrior = false, bool kInject = false,
     std::uint32_t kMaxChunks = (kMaxKnownHidden / 4 + kThreads - 1) / kThreads,
     typename ResIn = float, typename ResOut = float, std::uint32_t kHalves = 1,
-    bool kSteer = false, typename Expert = __half,
-    bool kProject = false>
+    bool kSteer = false, typename Expert = __half>
 __global__ void HcCombineMoeF16Kernel(
     ResOut* res, const Expert* expert_out, const float* weights,
     const float* shared_out, const float* gate, std::uint32_t gate_stride,
@@ -1126,8 +951,7 @@ __global__ void HcCombineMoeF16Kernel(
     float eps, const float* prior_out, const float* prior_w,
     const float* inject_w, float* inject_out, const ResIn* res_src,
     std::uint32_t n_tokens, hip::SteeringTerm steer = {},
-    std::size_t xn_pad = 0, std::size_t expert_stride = 0,
-    ProjectionArgs proj = {}) {
+    std::size_t xn_pad = 0, std::size_t expert_stride = 0) {
   constexpr std::uint32_t kStreams = 4;
   // kHalves tokens per block, one per 256-thread part: the parts read the
   // same gamma and inject weights at the same time, so all but the first
@@ -1159,53 +983,6 @@ __global__ void HcCombineMoeF16Kernel(
   }
   ResOut* dst = res + static_cast<std::size_t>(t) * hc_dim;
   const ResIn* src_res = res_src + static_cast<std::size_t>(t) * hc_dim;
-  const bool project = kProject && proj.dir != nullptr &&
-                     (proj.enable_rows != nullptr
-                          ? proj.enable_rows[t] != 0
-                          : (proj.enable != nullptr && *proj.enable != 0));
-  // The projection's reductions take block barriers, so with kHalves tokens
-  // per block every part takes the projected route when any part projects; a
-  // part whose token does not project subtracts nothing (coeff 0, exact) and
-  // squares in the unprojected order below.
-  float ss[kStreams] = {0.0F, 0.0F, 0.0F, 0.0F};
-  bool project_block = project;
-  if constexpr (kProject && kHalves > 1) {
-    project_block = __syncthreads_or(project) != 0;
-  }
-  // One square-accumulation order for every instantiation. The deferred path
-  // must stay bit-identical to the separate-store path, and fast-math
-  // reorders a plain `ss += x*x + ...` differently per template instantiation
-  // (gfx1151 stream 3), so the two would start from sums differing in the
-  // last F32 bits and disagree in the Q8 block scales. The pinned order is
-  // the compiled order of the separate-store build this defers.
-  const auto accum_pinned = [&](std::uint32_t s, std::uint32_t c,
-                                const float4 n) {
-    if constexpr (std::is_same_v<Expert, float>) {
-      // The order of the F32 HcCombineVec4Kernel this replaces.
-      float sq = __fmul_rn(n.x, n.x);
-      sq = __fmaf_rn(n.y, n.y, sq);
-      sq = __fmaf_rn(n.z, n.z, sq);
-      sq = __fmaf_rn(n.w, n.w, sq);
-      // Fast-math would fold the squares into the running sum.
-      asm volatile("" : "+v"(sq));
-      ss[s] = __fadd_rn(ss[s], sq);
-    } else if (s == 3) {
-      ss[s] = __fmaf_rn(n.w, n.w, ss[s]);
-      ss[s] = __fmaf_rn(n.y, n.y, ss[s]);
-      ss[s] = __fmaf_rn(n.z, n.z, ss[s]);
-      ss[s] = __fmaf_rn(n.x, n.x, ss[s]);
-    } else {
-      if (s == 0 && c == 0) {
-        ss[s] = __fmul_rn(n.y, n.y);
-        ss[s] = __fmaf_rn(n.x, n.x, ss[s]);
-      } else {
-        ss[s] = __fmaf_rn(n.x, n.x, ss[s]);
-        ss[s] = __fmaf_rn(n.y, n.y, ss[s]);
-      }
-      ss[s] = __fmaf_rn(n.z, n.z, ss[s]);
-      ss[s] = __fmaf_rn(n.w, n.w, ss[s]);
-    }
-  };
   // The block output: sum of the weighted expert rows plus the gated shared
   // expert, per hidden chunk.
   const float g = SigmoidF(gate[static_cast<std::size_t>(t) * gate_stride]);
@@ -1257,188 +1034,108 @@ __global__ void HcCombineMoeF16Kernel(
         steered[c] = Steer4(steered[c], scale, steer, i);
     }
   }
-  // The gated shared expert's share of the block output.
-  const auto add_shared = [&](float4& b, const float4 sh) {
-    if constexpr (std::is_same_v<Expert, float>) {
-      // The sum MoeEpilogueVec4Kernel<float> stores, and its rounding.
-      b.x = __fmaf_rn(g, sh.x, b.x);
-      b.y = __fmaf_rn(g, sh.y, b.y);
-      b.z = __fmaf_rn(g, sh.z, b.z);
-      b.w = __fmaf_rn(g, sh.w, b.w);
-      asm volatile("" : "+v"(b.x), "+v"(b.y), "+v"(b.z), "+v"(b.w));
-    } else {
-      b.x += g * sh.x;
-      b.y += g * sh.y;
-      b.z += g * sh.z;
-      b.w += g * sh.w;
-    }
-  };
   float4 v[kStreams][kMaxChunks];
-  if (project_block) {
-    // write -> project -> norm: the fused expert output and any settled
-    // prior update form the row in registers; each stream's direction dot
-    // reduces before the store, matching the separate-store kernels.
-    float dot[kStreams] = {0.0F, 0.0F, 0.0F, 0.0F};
+  float ss[kStreams] = {0.0F, 0.0F, 0.0F, 0.0F};
 #pragma unroll
-    for (std::uint32_t c = 0; c < kMaxChunks; ++c) {
-      const std::uint32_t i = (c * kThreads + tx) * 4;
-      float4 prior{0.0F, 0.0F, 0.0F, 0.0F};
-      if constexpr (kPrior) {
-        if (i < limit)
-          prior = *reinterpret_cast<const float4*>(
-              prior_out + static_cast<std::size_t>(t) * hidden + i);
-      }
-      // The residual rows load before the expert sum: none depends on it.
-      float4 r_in[kStreams];
+  for (std::uint32_t c = 0; c < kMaxChunks; ++c) {
+    const std::uint32_t i = (c * kThreads + tx) * 4;
+    float4 prior{0.0F, 0.0F, 0.0F, 0.0F};
+    if constexpr (kPrior) {
+      if (i < limit)
+        prior = *reinterpret_cast<const float4*>(
+            prior_out + static_cast<std::size_t>(t) * hidden + i);
+    }
+    // The residual rows load before the expert sum: none depends on it.
+    float4 r_in[kStreams];
 #pragma unroll
-      for (std::uint32_t s = 0; s < kStreams; ++s) {
-        r_in[s] = float4{0.0F, 0.0F, 0.0F, 0.0F};
-        if (i < limit)
-          r_in[s] =
-              LoadRes4(src_res + (static_cast<std::size_t>(s) * hidden) + i);
-      }
-      float4 b{0.0F, 0.0F, 0.0F, 0.0F};
-      if constexpr (kSteer) {
-        b = steered[c];
-      } else if (i < limit) {
-        // Unrolled so the expert rows' loads issue together; the FMAs keep
-        // their order.
+    for (std::uint32_t s = 0; s < kStreams; ++s) {
+      r_in[s] = float4{0.0F, 0.0F, 0.0F, 0.0F};
+      if (i < limit)
+        r_in[s] =
+            LoadRes4(src_res + (static_cast<std::size_t>(s) * hidden) + i);
+    }
+    float4 b{0.0F, 0.0F, 0.0F, 0.0F};
+    if constexpr (kSteer) {
+      b = steered[c];
+    } else if (i < limit) {
+      // Unrolled so the expert rows' loads issue together; the FMAs keep
+      // their order.
 #pragma unroll 8
-        for (std::uint32_t k = 0; k < used; ++k) {
-          const float wk = weights[t * used + k];
-          const float4 e = Load4(rows + k * expert_stride + i);
-          b.x = __fmaf_rn(wk, e.x, b.x);
-          b.y = __fmaf_rn(wk, e.y, b.y);
-          b.z = __fmaf_rn(wk, e.z, b.z);
-          b.w = __fmaf_rn(wk, e.w, b.w);
+      for (std::uint32_t k = 0; k < used; ++k) {
+        const float wk = weights[t * used + k];
+        const float4 e = Load4(rows + k * expert_stride + i);
+        b.x = __fmaf_rn(wk, e.x, b.x);
+        b.y = __fmaf_rn(wk, e.y, b.y);
+        b.z = __fmaf_rn(wk, e.z, b.z);
+        b.w = __fmaf_rn(wk, e.w, b.w);
+      }
+      const float4 sh = *reinterpret_cast<const float4*>(
+          shared_out + static_cast<std::size_t>(t) * hidden + i);
+      if constexpr (std::is_same_v<Expert, float>) {
+        // The sum MoeEpilogueVec4Kernel<float> stores, and its rounding.
+        b.x = __fmaf_rn(g, sh.x, b.x);
+        b.y = __fmaf_rn(g, sh.y, b.y);
+        b.z = __fmaf_rn(g, sh.z, b.z);
+        b.w = __fmaf_rn(g, sh.w, b.w);
+        asm volatile("" : "+v"(b.x), "+v"(b.y), "+v"(b.z), "+v"(b.w));
+      } else {
+        b.x += g * sh.x;
+        b.y += g * sh.y;
+        b.z += g * sh.z;
+        b.w += g * sh.w;
+      }
+    }
+#pragma unroll
+    for (std::uint32_t s = 0; s < kStreams; ++s) {
+      v[s][c] = float4{0.0F, 0.0F, 0.0F, 0.0F};
+      if (i < limit) {
+        const std::size_t e = (static_cast<std::size_t>(s) * hidden) + i;
+        float4 r = r_in[s];
+        if constexpr (kPrior) {
+          const float pw = prior_w[static_cast<std::size_t>(t) * kStreams + s];
+          r = float4{__fmaf_rn(prior.x, pw, r.x), __fmaf_rn(prior.y, pw, r.y),
+                     __fmaf_rn(prior.z, pw, r.z), __fmaf_rn(prior.w, pw, r.w)};
+          // Retain the previous combine's F32 rounding boundary without
+          // storing and reloading the intermediate residual.
+          asm volatile("" : "+v"(r.x), "+v"(r.y), "+v"(r.z), "+v"(r.w));
         }
-        const float4 sh = *reinterpret_cast<const float4*>(
-            shared_out + static_cast<std::size_t>(t) * hidden + i);
-        add_shared(b, sh);
-      }
-      // Lanes past the row load the row's last aligned float4 and discard
-      // it; clamping to hidden - 1 would read past the table's last row.
-      const std::uint32_t ic = i < hidden ? i : hidden - 4;
-      const float4 d = *reinterpret_cast<const float4*>(proj.dir + ic);
-#pragma unroll
-      for (std::uint32_t s = 0; s < kStreams; ++s) {
-        v[s][c] = float4{0.0F, 0.0F, 0.0F, 0.0F};
-        if (i < limit) {
-          float4 r = r_in[s];
-          if constexpr (kPrior) {
-            const float pw =
-                prior_w[static_cast<std::size_t>(t) * kStreams + s];
-            r = float4{__fmaf_rn(prior.x, pw, r.x), __fmaf_rn(prior.y, pw, r.y),
-                       __fmaf_rn(prior.z, pw, r.z),
-                       __fmaf_rn(prior.w, pw, r.w)};
-            asm volatile("" : "+v"(r.x), "+v"(r.y), "+v"(r.z), "+v"(r.w));
-          }
-          v[s][c] = float4{r.x + b.x * w[s], r.y + b.y * w[s], r.z + b.z * w[s],
-                           r.w + b.w * w[s]};
-          dot[s] = __fadd_rn(dot[s], ProjectionDot4(v[s][c], d));
-        }
-      }
-    }
-    const std::uint32_t lane = tx & 31u;
-    const std::uint32_t wave = tx >> 5u;
-#pragma unroll
-    for (std::uint32_t k = 0; k < kStreams; ++k) {
-      dot[k] = WaveSum(dot[k]);
-      if (lane == 0) {
-        shared[k][wave] = dot[k];
-      }
-    }
-    __syncthreads();
-    float coeff[kStreams];
-#pragma unroll
-    for (std::uint32_t k = 0; k < kStreams; ++k) {
-      float total = 0.0F;
-      for (std::uint32_t q = 0; q < kThreads / 32; ++q) {
-        total += shared[k][q];
-      }
-      coeff[k] = project ? total * proj.scale : 0.0F;
-    }
-    __syncthreads();  // shared is reused by the norm reduction below
-#pragma unroll
-    for (std::uint32_t c = 0; c < kMaxChunks; ++c) {
-      const std::uint32_t i = (c * kThreads + tx) * 4;
-      const std::uint32_t ic = i < hidden ? i : hidden - 4;
-      const float4 d = *reinterpret_cast<const float4*>(proj.dir + ic);
-#pragma unroll
-      for (std::uint32_t s = 0; s < kStreams; ++s) {
-        if (i < limit) {
-          const std::size_t e = (static_cast<std::size_t>(s) * hidden) + i;
-          v[s][c] = float4{__fmaf_rn(-coeff[s], d.x, v[s][c].x),
-                           __fmaf_rn(-coeff[s], d.y, v[s][c].y),
-                           __fmaf_rn(-coeff[s], d.z, v[s][c].z),
-                           __fmaf_rn(-coeff[s], d.w, v[s][c].w)};
-          StoreRes4(dst + e, v[s][c]);
-          if (project) {
-            ss[s] = ProjectionSquares4(v[s][c], ss[s]);
+        v[s][c] = float4{r.x + b.x * w[s], r.y + b.y * w[s], r.z + b.z * w[s],
+                         r.w + b.w * w[s]};
+        StoreRes4(dst + e, v[s][c]);
+        {
+          // One square-accumulation order for every instantiation. The
+          // deferred path must stay bit-identical to the separate-store
+          // path, and fast-math reorders a plain `ss += x*x + ...`
+          // differently per template instantiation (gfx1151 stream 3), so
+          // the two would start from sums differing in the last F32 bits
+          // and disagree in the Q8 block scales. The pinned order is the
+          // compiled order of the separate-store build this defers.
+          const float4 n = v[s][c];
+          if constexpr (std::is_same_v<Expert, float>) {
+            // The order of the F32 HcCombineVec4Kernel this replaces.
+            float sq = __fmul_rn(n.x, n.x);
+            sq = __fmaf_rn(n.y, n.y, sq);
+            sq = __fmaf_rn(n.z, n.z, sq);
+            sq = __fmaf_rn(n.w, n.w, sq);
+            // Fast-math would fold the squares into the running sum.
+            asm volatile("" : "+v"(sq));
+            ss[s] = __fadd_rn(ss[s], sq);
+          } else if (s == 3) {
+            ss[s] = __fmaf_rn(n.w, n.w, ss[s]);
+            ss[s] = __fmaf_rn(n.y, n.y, ss[s]);
+            ss[s] = __fmaf_rn(n.z, n.z, ss[s]);
+            ss[s] = __fmaf_rn(n.x, n.x, ss[s]);
           } else {
-            accum_pinned(s, c, v[s][c]);
+            if (s == 0 && c == 0) {
+              ss[s] = __fmul_rn(n.y, n.y);
+              ss[s] = __fmaf_rn(n.x, n.x, ss[s]);
+            } else {
+              ss[s] = __fmaf_rn(n.x, n.x, ss[s]);
+              ss[s] = __fmaf_rn(n.y, n.y, ss[s]);
+            }
+            ss[s] = __fmaf_rn(n.z, n.z, ss[s]);
+            ss[s] = __fmaf_rn(n.w, n.w, ss[s]);
           }
-        }
-      }
-    }
-  } else {
-#pragma unroll
-    for (std::uint32_t c = 0; c < kMaxChunks; ++c) {
-      const std::uint32_t i = (c * kThreads + tx) * 4;
-      float4 prior{0.0F, 0.0F, 0.0F, 0.0F};
-      if constexpr (kPrior) {
-        if (i < limit)
-          prior = *reinterpret_cast<const float4*>(
-              prior_out + static_cast<std::size_t>(t) * hidden + i);
-      }
-      // The residual rows load before the expert sum: none depends on it.
-      float4 r_in[kStreams];
-#pragma unroll
-      for (std::uint32_t s = 0; s < kStreams; ++s) {
-        r_in[s] = float4{0.0F, 0.0F, 0.0F, 0.0F};
-        if (i < limit)
-          r_in[s] =
-              LoadRes4(src_res + (static_cast<std::size_t>(s) * hidden) + i);
-      }
-      float4 b{0.0F, 0.0F, 0.0F, 0.0F};
-      if constexpr (kSteer) {
-        b = steered[c];
-      } else if (i < limit) {
-        // Unrolled so the expert rows' loads issue together; the FMAs keep
-        // their order.
-#pragma unroll 8
-        for (std::uint32_t k = 0; k < used; ++k) {
-          const float wk = weights[t * used + k];
-          const float4 e = Load4(rows + k * expert_stride + i);
-          b.x = __fmaf_rn(wk, e.x, b.x);
-          b.y = __fmaf_rn(wk, e.y, b.y);
-          b.z = __fmaf_rn(wk, e.z, b.z);
-          b.w = __fmaf_rn(wk, e.w, b.w);
-        }
-        const float4 sh = *reinterpret_cast<const float4*>(
-            shared_out + static_cast<std::size_t>(t) * hidden + i);
-        add_shared(b, sh);
-      }
-#pragma unroll
-      for (std::uint32_t s = 0; s < kStreams; ++s) {
-        v[s][c] = float4{0.0F, 0.0F, 0.0F, 0.0F};
-        if (i < limit) {
-          const std::size_t e = (static_cast<std::size_t>(s) * hidden) + i;
-          float4 r = r_in[s];
-          if constexpr (kPrior) {
-            const float pw =
-                prior_w[static_cast<std::size_t>(t) * kStreams + s];
-            r = float4{__fmaf_rn(prior.x, pw, r.x), __fmaf_rn(prior.y, pw, r.y),
-                       __fmaf_rn(prior.z, pw, r.z),
-                       __fmaf_rn(prior.w, pw, r.w)};
-            // Retain the previous combine's F32 rounding boundary without
-            // storing and reloading the intermediate residual.
-            asm volatile("" : "+v"(r.x), "+v"(r.y), "+v"(r.z), "+v"(r.w));
-          }
-          v[s][c] = float4{r.x + b.x * w[s], r.y + b.y * w[s], r.z + b.z * w[s],
-                           r.w + b.w * w[s]};
-          StoreRes4(dst + e, v[s][c]);
-          accum_pinned(s, c, v[s][c]);
         }
       }
     }
@@ -1927,8 +1624,7 @@ void HcCombine(float* res, const float* block_out, const float* inject,
                std::uint32_t n_tokens, std::uint32_t hidden,
                std::uint32_t streams, float eps, hipStream_t stream,
                bool decode, const hip::SteeringTerm& steer,
-               const float* steer_scales,
-               const ProjectionArgs& proj) {
+               const float* steer_scales) {
   // One block per token wants a batch: a decode step keeps the
   // one-block-per-stream kernel's parallelism.
   if (!decode && steer_scales == nullptr && n_tokens >= 16 && streams == 4 &&
@@ -1939,34 +1635,32 @@ void HcCombine(float* res, const float* block_out, const float* inject,
                                               float, 1, true>),
                          dim3(n_tokens), dim3(kThreads), 0, stream, res,
                          block_out, inject, inject_parts, gamma, xn, nullptr,
-                         hidden, eps, nullptr, nullptr, nullptr, ~0U, steer, 0,
-                         proj);
+                         hidden, eps, nullptr, nullptr, nullptr, ~0U, steer);
       return;
     }
     hipLaunchKernelGGL(HcCombineVec4Kernel<float>, dim3(n_tokens),
                        dim3(kThreads), 0, stream, res, block_out, inject,
-                       inject_parts, gamma, xn, nullptr, hidden, eps, nullptr,
-                       nullptr, nullptr, ~0U, steer, 0, proj);
+                       inject_parts, gamma, xn, nullptr, hidden, eps, nullptr);
     return;
   }
   if (steer.v != nullptr && steer_scales != nullptr) {
     hipLaunchKernelGGL((HcCombineKernel<float, true, const float*>),
                        dim3(n_tokens, streams), dim3(kThreads), 0, stream, res,
                        block_out, inject, inject_parts, gamma, xn, nullptr,
-                       hidden, streams, eps, nullptr, steer, proj, steer_scales);
+                       hidden, streams, eps, nullptr, steer, steer_scales);
     return;
   }
   if (steer.v != nullptr) {
     hipLaunchKernelGGL((HcCombineKernel<float, true>), dim3(n_tokens, streams),
                        dim3(kThreads), 0, stream, res, block_out, inject,
                        inject_parts, gamma, xn, nullptr, hidden, streams, eps,
-                       nullptr, steer, proj);
+                       nullptr, steer);
     return;
   }
   hipLaunchKernelGGL(HcCombineKernel<float>, dim3(n_tokens, streams),
                      dim3(kThreads), 0, stream, res, block_out, inject,
                      inject_parts, gamma, xn, nullptr, hidden, streams, eps,
-                     nullptr, steer, proj);
+                     nullptr, hip::SteeringTerm{});
 }
 
 void WriterProject(float* x, std::uint32_t rows, std::uint32_t hidden,
@@ -1981,8 +1675,7 @@ bool HcCombineQ8_1(float* res, const float* block_out, const float* inject,
                    std::uint32_t inject_parts, const float* gamma, float* xn,
                    void* xn_q8, std::uint32_t n_tokens, std::uint32_t hidden,
                    std::uint32_t streams, float eps, hipStream_t stream,
-                   const hip::SteeringTerm& steer, const float* steer_scales,
-                   const ProjectionArgs& proj) {
+                   const hip::SteeringTerm& steer, const float* steer_scales) {
   if (gamma == nullptr || hidden % 32 != 0) {
     return false;
   }
@@ -1990,20 +1683,20 @@ bool HcCombineQ8_1(float* res, const float* block_out, const float* inject,
     hipLaunchKernelGGL((HcCombineKernel<float, true, const float*>),
                        dim3(n_tokens, streams), dim3(kThreads), 0, stream, res,
                        block_out, inject, inject_parts, gamma, xn, nullptr,
-                       hidden, streams, eps, xn_q8, steer, proj, steer_scales);
+                       hidden, streams, eps, xn_q8, steer, steer_scales);
     return true;
   }
   if (steer.v != nullptr) {
     hipLaunchKernelGGL((HcCombineKernel<float, true>), dim3(n_tokens, streams),
                        dim3(kThreads), 0, stream, res, block_out, inject,
                        inject_parts, gamma, xn, nullptr, hidden, streams, eps,
-                       xn_q8, steer, proj);
+                       xn_q8, steer);
     return true;
   }
   hipLaunchKernelGGL(HcCombineKernel<float>, dim3(n_tokens, streams),
                      dim3(kThreads), 0, stream, res, block_out, inject,
                      inject_parts, gamma, xn, nullptr, hidden, streams, eps,
-                     xn_q8, steer, proj);
+                     xn_q8, hip::SteeringTerm{});
   return true;
 }
 
@@ -2253,7 +1946,6 @@ bool HcCombineMoeImpl(float* res, const Expert* expert_out,
                       const float* inject_w, std::uint16_t* res16,
                       bool res16_in, const hip::SteeringTerm& steer,
                       std::size_t xn_pad, std::size_t expert_stride,
-                      const ProjectionArgs& proj,
                       const WriterProjectionArgs& writer) {
   expert_stride = expert_stride != 0 ? expert_stride : hidden;
   if (streams != 4 || hidden % 128 != 0 || hidden > 3 * 4 * kThreads ||
@@ -2276,65 +1968,51 @@ bool HcCombineMoeImpl(float* res, const Expert* expert_out,
                          inject_parts, hidden, writer, expert_stride);
   }
   constexpr std::uint32_t kHalves = 2;
-  // The direction table is fixed per executor, so the projection variant
-  // never changes between a graph's capture and its replays.
-  const auto typed =
-      [&]<std::uint32_t kMaxChunks, bool kSteer, bool kProject, typename In,
-          typename Out>(Out* out, const In* in) {
-        const auto combine =
-            inject_w != nullptr
-                ? HcCombineMoeF16Kernel<true, true, true, kMaxChunks, In, Out,
-                                        kHalves, kSteer, Expert, kProject>
-            : prior_out != nullptr
-                ? (gamma ? HcCombineMoeF16Kernel<true, true, false, kMaxChunks,
-                                                 In, Out, kHalves, kSteer, Expert,
-                                                 kProject>
-                         : HcCombineMoeF16Kernel<false, true, false, kMaxChunks,
-                                                 In, Out, kHalves, kSteer, Expert,
-                                                 kProject>)
-                : (gamma
-                       ? HcCombineMoeF16Kernel<true, false, false, kMaxChunks,
-                                               In, Out, kHalves, kSteer, Expert,
-                                               kProject>
-                       : HcCombineMoeF16Kernel<false, false, false, kMaxChunks,
-                                               In, Out, kHalves, kSteer, Expert,
-                                               kProject>);
-        hipLaunchKernelGGL(combine, dim3((n_tokens + kHalves - 1) / kHalves),
-                           dim3(kThreads * kHalves), 0, stream, out, expert_out,
-                           weights, shared_out, gate, gate_stride, used, inject,
-                           inject_parts, gamma, xn, xn_q8, hidden, eps,
-                           prior_out, prior_w, inject_w, inject_out, in,
-                           n_tokens, steer, xn_pad, expert_stride, proj);
-      };
+  const auto typed = [&]<std::uint32_t kMaxChunks, bool kSteer, typename In,
+                         typename Out>(Out* out, const In* in) {
+    const auto combine =
+        inject_w != nullptr
+            ? HcCombineMoeF16Kernel<true, true, true, kMaxChunks, In, Out,
+                                    kHalves, kSteer, Expert>
+        : prior_out != nullptr
+            ? (gamma ? HcCombineMoeF16Kernel<true, true, false, kMaxChunks, In,
+                                             Out, kHalves, kSteer, Expert>
+                     : HcCombineMoeF16Kernel<false, true, false, kMaxChunks, In,
+                                             Out, kHalves, kSteer, Expert>)
+            : (gamma ? HcCombineMoeF16Kernel<true, false, false, kMaxChunks, In,
+                                             Out, kHalves, kSteer, Expert>
+                     : HcCombineMoeF16Kernel<false, false, false, kMaxChunks,
+                                             In, Out, kHalves, kSteer, Expert>);
+    hipLaunchKernelGGL(combine, dim3((n_tokens + kHalves - 1) / kHalves),
+                       dim3(kThreads * kHalves), 0, stream, out, expert_out,
+                       weights, shared_out, gate, gate_stride, used, inject,
+                       inject_parts, gamma, xn, xn_q8, hidden, eps, prior_out,
+                       prior_w, inject_w, inject_out, in, n_tokens, steer,
+                       xn_pad, expert_stride);
+  };
   // A BF16 residual (res16) receives the update; it is read from res16 or,
   // the first time in a pass, from the F32 rows.
-  const auto launch = [&]<std::uint32_t kMaxChunks, bool kSteer,
-                          bool kProject>() {
+  const auto launch = [&]<std::uint32_t kMaxChunks, bool kSteer>() {
     if (res16 == nullptr)
-      typed.template operator()<kMaxChunks, kSteer, kProject, float, float>(
-          res, res);
+      typed.template operator()<kMaxChunks, kSteer, float, float>(res, res);
     else if (res16_in)
-      typed.template operator()<kMaxChunks, kSteer, kProject, std::uint16_t,
+      typed.template operator()<kMaxChunks, kSteer, std::uint16_t,
                                 std::uint16_t>(res16, res16);
     else
-      typed.template operator()<kMaxChunks, kSteer, kProject, float,
-                                std::uint16_t>(res16, res);
+      typed.template operator()<kMaxChunks, kSteer, float, std::uint16_t>(res16,
+                                                                          res);
   };
-  const auto dispatch = [&]<std::uint32_t kMaxChunks>() {
-    if (steer.v != nullptr) {
-      proj.dir != nullptr
-          ? launch.template operator()<kMaxChunks, true, true>()
-          : launch.template operator()<kMaxChunks, true, false>();
-    } else {
-      proj.dir != nullptr
-          ? launch.template operator()<kMaxChunks, false, true>()
-          : launch.template operator()<kMaxChunks, false, false>();
-    }
-  };
+  const bool steered = steer.v != nullptr;
   if (hidden <= 2 * 4 * kThreads) {
-    dispatch.template operator()<2>();
+    if (steered)
+      launch.template operator()<2, true>();
+    else
+      launch.template operator()<2, false>();
   } else {
-    dispatch.template operator()<3>();
+    if (steered)
+      launch.template operator()<3, true>();
+    else
+      launch.template operator()<3, false>();
   }
   return true;
 }
@@ -2351,13 +2029,12 @@ bool HcCombineMoeF16(float* res, const __half* expert_out, const float* weights,
                      std::uint16_t* res16, bool res16_in,
                      const hip::SteeringTerm& steer, std::size_t xn_pad,
                      std::size_t expert_stride,
-                     const ProjectionArgs& proj,
                      const WriterProjectionArgs& writer) {
   return HcCombineMoeImpl(res, expert_out, weights, shared_out, gate,
                           gate_stride, used, inject, inject_parts, gamma, xn,
                           xn_q8, n_tokens, hidden, streams, eps, stream,
                           prior_out, prior_w, inject_out, inject_w, res16,
-                          res16_in, steer, xn_pad, expert_stride, proj, writer);
+                          res16_in, steer, xn_pad, expert_stride, writer);
 }
 
 bool HcCombineMoeF32(float* res, const float* expert_out, const float* weights,
@@ -2372,13 +2049,12 @@ bool HcCombineMoeF32(float* res, const float* expert_out, const float* weights,
                      std::uint16_t* res16, bool res16_in,
                      const hip::SteeringTerm& steer, std::size_t xn_pad,
                      std::size_t expert_stride,
-                     const ProjectionArgs& proj,
                      const WriterProjectionArgs& writer) {
   return HcCombineMoeImpl(res, expert_out, weights, shared_out, gate,
                           gate_stride, used, inject, inject_parts, gamma, xn,
                           xn_q8, n_tokens, hidden, streams, eps, stream,
                           prior_out, prior_w, inject_out, inject_w, res16,
-                          res16_in, steer, xn_pad, expert_stride, proj, writer);
+                          res16_in, steer, xn_pad, expert_stride, writer);
 }
 
 /// res[t][s][i] += block_out[t][i] * w[t][s], the update a deferring
@@ -2435,8 +2111,7 @@ bool HcCombineF16Vec4(float* res, const float* block_out, const float* inject,
                       std::uint32_t hidden, float eps, hipStream_t stream,
                       float* defer_w, float* inject_out, const float* inject_w,
                       const std::uint16_t* res16,
-                      const hip::SteeringTerm& steer, std::size_t xn_pad,
-                      const ProjectionArgs& proj) {
+                      const hip::SteeringTerm& steer, std::size_t xn_pad) {
   // Inject-writing combines take token pairs (HcCombineVec4Kernel).
   constexpr std::uint32_t kPairs = 2;
   const auto launch = [&]<std::uint32_t kMaxChunks>() {
@@ -2450,16 +2125,14 @@ bool HcCombineF16Vec4(float* res, const float* block_out, const float* inject,
                            dim3(kThreads * kPairs), 0, stream, rows, block_out,
                            inject, inject_parts, gamma, xn, xn_q8, hidden, eps,
                            defer_w, inject_w, inject_out, n_tokens, steer,
-                           xn_pad,
-                           proj);
+                           xn_pad);
       else
         hipLaunchKernelGGL((HcCombineVec4Kernel<__half, true, false, kMaxChunks,
                                                 std::uint16_t, 1, kSteer>),
                            dim3(n_tokens), dim3(kThreads), 0, stream, rows,
                            block_out, inject, inject_parts, gamma, xn, xn_q8,
                            hidden, eps, defer_w, nullptr, nullptr, ~0U, steer,
-                           xn_pad,
-                           proj);
+                           xn_pad);
       return true;
     }
     if (inject_w != nullptr && defer_w != nullptr && gamma != nullptr) {
@@ -2470,7 +2143,7 @@ bool HcCombineF16Vec4(float* res, const float* block_out, const float* inject,
                                kSteer>),
           dim3((n_tokens + kPairs - 1) / kPairs), dim3(kThreads * kPairs), 0,
           stream, res, block_out, inject, inject_parts, gamma, xn, xn_q8,
-          hidden, eps, defer_w, inject_w, inject_out, n_tokens, steer, xn_pad, proj);
+          hidden, eps, defer_w, inject_w, inject_out, n_tokens, steer, xn_pad);
       return true;
     }
     const auto combine =
@@ -2481,8 +2154,7 @@ bool HcCombineF16Vec4(float* res, const float* block_out, const float* inject,
     hipLaunchKernelGGL(combine, dim3(n_tokens), dim3(kThreads), 0, stream, res,
                        block_out, inject, inject_parts, gamma, xn, xn_q8,
                        hidden, eps, defer_w, nullptr, nullptr, ~0U, steer,
-                       xn_pad,
-                       proj);
+                       xn_pad);
     return defer_w != nullptr;
   };
   if (hidden <= 2 * 4 * kThreads) {
@@ -2498,19 +2170,18 @@ bool HcCombineF16(float* res, const float* block_out, const float* inject,
                   std::uint32_t streams, float eps, hipStream_t stream,
                   float* defer_w, float* inject_out, const float* inject_w,
                   const std::uint16_t* res16, const hip::SteeringTerm& steer,
-                  std::size_t xn_pad,
-                  const ProjectionArgs& proj) {
+                  std::size_t xn_pad) {
   // F16 prefill keeps the same reduction even for a one-token tail.
   if (streams == 4 && hidden % 128 == 0 && hidden <= kMaxKnownHidden) {
     return steer.v != nullptr
                ? HcCombineF16Vec4<true>(res, block_out, inject, inject_parts,
                                         gamma, xn, xn_q8, n_tokens, hidden, eps,
                                         stream, defer_w, inject_out, inject_w,
-                                        res16, steer, xn_pad, proj)
+                                        res16, steer, xn_pad)
                : HcCombineF16Vec4<false>(res, block_out, inject, inject_parts,
                                          gamma, xn, xn_q8, n_tokens, hidden,
                                          eps, stream, defer_w, inject_out,
-                                         inject_w, res16, steer, xn_pad, proj);
+                                         inject_w, res16, steer, xn_pad);
   }
   if (xn_pad != 0)
     throw std::logic_error("padded norm rows need the four-stream combine");
@@ -2518,13 +2189,13 @@ bool HcCombineF16(float* res, const float* block_out, const float* inject,
     hipLaunchKernelGGL((HcCombineKernel<__half, true>), dim3(n_tokens, streams),
                        dim3(kThreads), 0, stream, res, block_out, inject,
                        inject_parts, gamma, xn, xn_q8, hidden, streams, eps,
-                       nullptr, steer, proj);
+                       nullptr, steer);
     return false;
   }
   hipLaunchKernelGGL(HcCombineKernel<__half>, dim3(n_tokens, streams),
                      dim3(kThreads), 0, stream, res, block_out, inject,
                      inject_parts, gamma, xn, xn_q8, hidden, streams, eps,
-                     nullptr, steer, proj);
+                     nullptr, hip::SteeringTerm{});
   return false;
 }
 

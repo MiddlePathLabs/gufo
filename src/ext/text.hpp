@@ -1098,8 +1098,8 @@ struct TextRunnerOptions {
   std::size_t session_count{1};
   TextSpeculativeConfig speculative{};
   std::string vision_model_path{};
-  /// Optional llama.cpp control-vector GGUF for a runtime residual-stream
-  /// projection (Qwen3.8-Flash-Next); empty leaves the feature off.
+  /// Optional GGUF for a runtime residual projection, in the format the
+  /// selected provider documents; empty leaves the feature off.
   std::string projection_vector_path{};
   /// Inclusive steered layer range "LO-HI"; empty selects every layer the
   /// vector carries. The runner rejects malformed or out-of-range specs.

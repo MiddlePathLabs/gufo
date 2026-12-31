@@ -1,5 +1,4 @@
-// GPU gates for the optional runtime projection (a residual control vector
-// or a writer projection): a loaded but disabled file matches an executor
+// GPU gates for the optional runtime writer projection: a loaded but disabled file matches an executor
 // without one, per-request toggle sequencing under captured decode graphs,
 // and per-session isolation in multi-session batch decode. Those compare
 // full-vocabulary logit rows bitwise; a mismatch fails the run. Gate 0c
@@ -8,7 +7,7 @@
 // replay of the same prompt (different routes, so within a tolerance).
 //
 // projection_gate_test --model FIRST_SHARD.gguf
-//                       --projection-vector CV.gguf [--projection-layers LO-HI]
+//                       --projection-vector WRITER.gguf [--projection-layers LO-HI]
 //                       [--context N] [--steps N]
 #include <algorithm>
 #include <cmath>
@@ -102,7 +101,7 @@ int main(int argc, char** argv) {
   if (model_path.empty() || vector_path.empty()) {
     std::fprintf(stderr,
                  "usage: projection_gate_test --model M.gguf "
-                 "--projection-vector CV.gguf [--projection-layers LO-HI] "
+                 "--projection-vector WRITER.gguf [--projection-layers LO-HI] "
                  "[--context N] [--steps N]\n");
     return 2;
   }
@@ -126,8 +125,8 @@ int main(int argc, char** argv) {
   const auto& c = weights->config;
   q::ProjectionVector projection;
   std::string warning;
-  if (!q::LoadProjection(vector_path, c.num_layers, c.hidden_size,
-                         "qwen4exp", &projection, &error, &warning)) {
+  if (!q::LoadWriterProjection(vector_path, c.num_layers, c.hidden_size,
+                               "qwen4exp", &projection, &error, &warning)) {
     std::fprintf(stderr, "projection vector failed: %s\n", error.c_str());
     return 1;
   }

@@ -235,8 +235,8 @@ bool Executor::HcMixBatch(const DeviceMixer& m, const float* res, bool normed,
   return true;
 }
 
-void Executor::CombineBatch(float* res, const float* gamma, std::uint32_t rows,
-                            const ProjectionArgs& proj) const {
+void Executor::CombineBatch(float* res, const float* gamma,
+                            std::uint32_t rows) const {
   const auto& c = config();
   const hip::SteeringTerm steer = std::exchange(steer_, {});
   DropReadyQ8();
@@ -245,7 +245,7 @@ void Executor::CombineBatch(float* res, const float* gamma, std::uint32_t rows,
     if (rows <= kDecodeRows &&
         HcCombineQ8_1(res, s_.block_out, s_.inject, inject_parts_, gamma, s_.xn,
                       s_.xn_q8_1, rows, c.hidden_size, c.hc_count, c.rms_eps,
-                      stream_, steer, steer_scales_, proj)) {
+                      stream_, steer, steer_scales_)) {
       xn_q8_ready_ = {s_.xn, s_.xn_q8_1, rows, c.HcDim()};
       return;
     }
@@ -255,7 +255,7 @@ void Executor::CombineBatch(float* res, const float* gamma, std::uint32_t rows,
             Q8TiledBytes(scratch_rows_, model_->max_q8_cols()) &&
         HcCombineQ8_1(res, s_.block_out, s_.inject, inject_parts_, gamma, s_.xn,
                       s_.x_q8t, rows, c.hidden_size, c.hc_count, c.rms_eps,
-                      stream_, steer, steer_scales_, proj)) {
+                      stream_, steer, steer_scales_)) {
       q8t_src_ = s_.xn;
       q8t_rows_ = rows;
       q8t_cols_ = c.HcDim();
@@ -264,7 +264,7 @@ void Executor::CombineBatch(float* res, const float* gamma, std::uint32_t rows,
   }
   HcCombine(res, s_.block_out, s_.inject, inject_parts_, gamma, s_.xn, rows,
             c.hidden_size, c.hc_count, c.rms_eps, stream_, true, steer,
-            steer_scales_, proj);
+            steer_scales_);
 }
 
 bool Executor::MtpForwardBatch(std::span<const MtpBatchItem> items,
@@ -2045,12 +2045,11 @@ bool Executor::ForwardBatchImpl(std::span<const BatchItem> items, bool wide,
       if (fuse_attn && pending_combine_.mixer == nullptr && !res_deferred_ &&
           !defer_residual_ && !moe_pending_) {
         DropReadyQ8();
-        Combine(base.res, next_norm, rows, nullptr, next_attn,
-                ProjectionRowsFor(il));
+        Combine(base.res, next_norm, rows, nullptr, next_attn);
       } else {
         if (std::exchange(moe_vec_pending_, false))
           PendingMoeEpilogue(rows);
-        CombineBatch(base.res, next_norm, rows, ProjectionRowsFor(il));
+        CombineBatch(base.res, next_norm, rows);
       }
       normed = next_norm != nullptr;
     }

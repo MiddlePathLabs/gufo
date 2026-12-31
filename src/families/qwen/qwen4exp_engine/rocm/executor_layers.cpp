@@ -654,33 +654,6 @@ bool Executor::FusedMixer(const DeviceMixer& m, std::uint32_t n_tokens) const {
          m.up.rows == c.HcDim() && m.up.cols == c.hc_low_rank;
 }
 
-ProjectionArgs Executor::ProjectionFor(std::uint32_t il,
-                                       const Session& session) const {
-  if (projection_dirs_ == nullptr || il < projection_first_ ||
-      il > projection_last_ || projection_scales_[il] == 0.0F) {
-    return {};
-  }
-  ProjectionArgs p;
-  p.dir =
-      projection_dirs_ + static_cast<std::size_t>(il) * config().hidden_size;
-  p.enable = &session.control_->projection;
-  p.scale = projection_scales_[il];
-  return p;
-}
-
-ProjectionArgs Executor::ProjectionRowsFor(std::uint32_t il) const {
-  if (projection_dirs_ == nullptr || il < projection_first_ ||
-      il > projection_last_ || projection_scales_[il] == 0.0F) {
-    return {};
-  }
-  ProjectionArgs p;
-  p.dir =
-      projection_dirs_ + static_cast<std::size_t>(il) * config().hidden_size;
-  p.enable_rows = projection_rows_;
-  p.scale = projection_scales_[il];
-  return p;
-}
-
 bool Executor::WriterSteered(std::uint32_t il, WriterSite site) const {
   return writer_basis_ != nullptr && il >= projection_first_ &&
          il <= projection_last_ &&
@@ -719,7 +692,6 @@ WriterProjectionArgs Executor::WriterRowsFor(std::uint32_t il,
 
 void Executor::Combine(float* res, const float* gamma, std::uint32_t n_tokens,
                        const float* inject_w, const DeviceMixer* next,
-                       const ProjectionArgs& proj,
                        const WriterProjectionArgs& writer) const {
   const Config& c = config();
   inject_fused_ = nullptr;
@@ -774,8 +746,7 @@ void Executor::Combine(float* res, const float* gamma, std::uint32_t n_tokens,
                     s_.xn_half, xn_q8t, n_tokens, c.hidden_size, c.hc_count,
                     c.rms_eps, stream_, deferred ? s_.block_out : nullptr,
                     deferred ? s_.hc_defer_w : nullptr, s_.inject, fused_w,
-                    res16, res16_live_, steer, XnHalfPad(), stride, proj,
-                    writer);
+                    res16, res16_live_, steer, XnHalfPad(), stride, writer);
     };
     if (wide_mixer_ && MatrixRows(n_tokens) &&
         (f32 ? combine(&HcCombineMoeF32, s_.down_e, 0)
@@ -822,8 +793,7 @@ void Executor::Combine(float* res, const float* gamma, std::uint32_t n_tokens,
                      s_.xn_half, xn_q8t, n_tokens, c.hidden_size, c.hc_count,
                      c.rms_eps, stream_, defer_now ? s_.hc_defer_w : nullptr,
                      s_.inject, defer_now ? fused_inject : nullptr,
-                     read16 ? s_.res16 : nullptr, steer, XnHalfPad(),
-        proj);
+                     read16 ? s_.res16 : nullptr, steer, XnHalfPad());
     if (res_deferred_)
       inject_fused_ = fused_inject;
     return;
@@ -833,7 +803,7 @@ void Executor::Combine(float* res, const float* gamma, std::uint32_t n_tokens,
   if (fuse_next) {
     pending_combine_ = {next,      res,           gamma, s_.block_out,
                         s_.inject, inject_parts_, s_.xn, s_.xn_q8_1,
-                        n_tokens,  moe_vec,       steer, steer_scales_, proj};
+                        n_tokens,  moe_vec,       steer, steer_scales_};
     if (!packed_next)
       xn_q8_ready_ = {s_.xn, s_.xn_q8_1, n_tokens, c.HcDim()};
     return;
@@ -841,13 +811,13 @@ void Executor::Combine(float* res, const float* gamma, std::uint32_t n_tokens,
   if (!MatrixRows(n_tokens) && UnpaddedQ8(c.HcDim()) &&
       HcCombineQ8_1(res, s_.block_out, s_.inject, inject_parts_, gamma, s_.xn,
                     s_.xn_q8_1, n_tokens, c.hidden_size, c.hc_count, c.rms_eps,
-                    stream_, steer, steer_scales_, proj)) {
+                    stream_, steer, steer_scales_)) {
     xn_q8_ready_ = {s_.xn, s_.xn_q8_1, n_tokens, c.HcDim()};
     return;
   }
   HcCombine(res, s_.block_out, s_.inject, inject_parts_, gamma, s_.xn, n_tokens,
             c.hidden_size, c.hc_count, c.rms_eps, stream_, false, steer,
-            steer_scales_, proj);
+            steer_scales_);
 }
 
 bool Executor::HcMix(const DeviceMixer& m, const float* res, bool normed,
@@ -941,7 +911,6 @@ bool Executor::HcMix(const DeviceMixer& m, const float* res, bool normed,
       const bool vec_rows = n_tokens <= kVecBatch;
       if (!vec_rows)
         mix.mixed_q8 = nullptr;
-      mix.proj = p.proj;
       if (options_.ops->hc_mix_q8_fused(hc_fused_state_, mix, n_tokens, stream_,
                                         p.steer_scales)) {
         if (step_reader_.active()) {
@@ -972,7 +941,7 @@ bool Executor::HcMix(const DeviceMixer& m, const float* res, bool normed,
       PendingMoeEpilogue(p.n);
     HcCombineQ8_1(p.res, p.block_out, p.inject, p.inject_parts, p.gamma, p.xn,
                   p.xn_q8, p.n, c.hidden_size, c.hc_count, c.rms_eps, stream_,
-                  p.steer, p.steer_scales, p.proj);
+                  p.steer, p.steer_scales);
   }
   // Without `normed` this mixer's grouped norm of res is computed here (F32);
   // otherwise the previous combine produced it, as F16 plus tiled Q8 on the

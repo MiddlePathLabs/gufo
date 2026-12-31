@@ -53,9 +53,8 @@ public:
   void Reset();
 
   /// Arms the runtime projection for parity against the GPU feature (see
-  /// projection.hpp): layers inside the vector's steered range project the
-  /// FFN/MoE combine's residual; a disabled projection keeps the plain
-  /// combine exactly.
+  /// projection.hpp): each steered writer's output is projected before
+  /// its combine; a disabled projection keeps the plain pass exactly.
   void SetProjection(const ProjectionVector& v) { projection_ = v; }
   void SetProjectionEnabled(bool enabled) { projection_enabled_ = enabled; }
   [[nodiscard]] bool ProjectionLoaded() const noexcept {
@@ -80,13 +79,9 @@ private:
 
   void HcMix(const HcMixer& m, std::span<const float> res,
              std::span<float> mixed, std::span<float> inject);
-  /// The residual update; a non-null `proj_dir` removes the direction's
-  /// component from each stream after the write (`h <- h - scale *
-  /// (h . v) * v`), mirroring the GPU combine kernels.
   void HcCombine(std::span<float> res, std::span<const float> block_out,
-                 std::span<const float> inject, const float* proj_dir = nullptr,
-                 float proj_scale = 0.0F);
-  /// The writer projection of layer `il`'s `site` output (kWriter files):
+                 std::span<const float> inject);
+  /// The writer projection of layer `il`'s `site` output:
   /// `y <- y - s * B (B^T y)` before the combine, as the GPU routes do.
   void WriterProject(std::uint32_t il, WriterSite site,
                      std::span<float> y) const;

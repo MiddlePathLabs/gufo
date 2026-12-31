@@ -292,79 +292,45 @@ As of December 2026, against `main` at 8 sessions, 22 languages with
 - Eight concurrent seeded requests in mixed languages rose 3.3% [2.7, 3.9].
   Each request's text was the same alone and in the batch.
 
-## Runtime residual projection
+## Runtime writer projection
 
-`--projection-vector CV.gguf` (serve only) optionally loads a file in the
-llama.cpp control-vector format (`direction.N` F32 tensors for layers
-`1..L-1`; a missing layer is never steered). At the FFN/MoE combine boundary
-of each configured layer, every hyper-connection stream is updated as
-`h <- h - s * (h . v) * v`, applied between the residual write and the next
-mixer's grouped norm. The loader normalizes each direction to `v` and keeps
-its norm as that layer's scale `s`, so a unit-norm file removes the
-component along `v` exactly; any other norm scales the update instead (2
-reflects the component) and the loader warns. This is a projection, not
-llama.cpp's additive `--control-vector` steering, so the same file does
-different things in the two engines. `direction.0`, tensors past the last
-layer and all-zero directions are ignored with a warning; non-finite values
-or a norm beyond the F32 range fail the load. The GGUF weights are never
-modified. `--projection-layers LO-HI` restricts steering
-to an inclusive sub-range with `1 <= LO <= HI <= L-1`; the default uses every
-layer the file carries, and malformed ranges are rejected at startup.
+`--projection-vector FILE.gguf` (serve only) optionally loads a writer
+projection: a weight edit `W' = W - s B B^T W` (rank 1 or 2, per residual
+writer) served at runtime on the unmodified GGUF. Each steered writer's output
+`y` becomes `y - s * B (B^T y)` before the combine injects it into the four
+hyper-connection streams, which is exactly what the edited weight would write
+(the streams receive `y` only through scalar weights).
+`--projection-layers LO-HI` restricts it to an inclusive range with
+`0 <= LO <= HI <= 39`; the default uses every layer, and malformed ranges are
+rejected at startup.
+
+Upstream's [steering vectors](../../steering.md) remove one direction per
+layer the same way, and share decode passes with stock requests only for a
+single registration with one direction per site, so an edit of rank 2 needs
+this option. A control vector (`direction.N`) given here is refused; load it
+with `--steering-ablation`. The fork's residual projection, which took such
+files and projected the whole residual at each FFN/MoE combine, was removed on
+December 31, 2026: Flash-Next, its only user, moved to steering.
 
 The feature is off unless a request opts in: a chat request with
 `"projection": true` steers that request, any request without the field does
 not, and nothing carries into later requests. The flag is read from
-device-side control state, so toggling between requests neither recaptures
-decode graphs nor affects other sessions in a shared batch; with projection
-off the steered kernels take the unpatched arithmetic, and logits are
-bitwise identical to a server started without the option
-(`qwen4_35b_a3b_projection_gate` gate 0, with the weights). A request that enables projection on a
-server started without `--projection-vector` fails with a 400 error rather
-than silently running unsteered, and `--projection-vector` on a model
-without the feature fails at startup. The value must be a boolean.
-`--projection-default-on` (which requires `--projection-vector`) flips the
-default: requests without the field then steer, and an explicit
-`"projection": false` still opts out per request; the projection state
-keeps out of cross-state prompt-cache reuse in either direction.
+device-side control state, so toggling neither recaptures decode graphs nor
+affects other sessions in a shared batch. A request that enables projection on
+a server started without `--projection-vector` fails with a 400 error, and the
+value must be a boolean. `--projection-default-on` (which requires
+`--projection-vector`) flips the default; an explicit `"projection": false`
+still opts out.
 
-Prompt caching keeps the two states apart: while a vector is loaded, every
-cache identity (including each image-prefix boundary) carries the request's
-projection state, and the disk-cache compatibility identity records the
-loaded vector's SHA-256 fingerprint and steered range, so changing either
-invalidates persisted entries.
+Prompt caching keeps the two states apart: while a file is loaded, every cache
+identity (including each image-prefix boundary) carries the request's
+projection state, and the disk-cache compatibility identity
+(`writer-projection-v1`) records the file's SHA-256 fingerprint and steered
+range, so changing either invalidates persisted entries.
 
-Steered layers and the direction table add one `[layers][hidden]` F32 device
-buffer (320 KiB at 40 x 2048) plus one word of per-request control state.
-
-Direction files declare optional model provenance via a
-`controlvector.model_hint` string; a mismatching hint logs a warning and
-loads anyway. The projection is checkpoint-agnostic in the sense that it
-runs on activations, but its *effect* depends on the direction being
-meaningful for the loaded model: a direction recovered from a different
-model family may do nothing, or may remove behavior it was not measured
-against, including safety behavior and factual reliability. Measure any
-loaded vector against your own evaluation set; a single behavioral metric
-is not a quality signal.
-
-The combines covered are the plain, Q8, batch and fused decode-mixer ones. A
-vector must carry 2048-wide `direction.N` tensors for layers `1..39`; any
-other width is rejected at load.
-
-No Qwen4 direction is published with this model; any vector must be derived
-and measured for it. Its effect, including on safety behavior and factual
-reliability, depends on the direction being meaningful for these weights.
-
-## Runtime writer projection
-
-`--projection-vector` also accepts a writer projection: a weight edit
-`W' = W - s B B^T W` (rank 1 or 2, per residual writer) served at runtime on
-the unmodified GGUF. Each steered writer's output `y` becomes
-`y - s * B (B^T y)` before the combine injects it into the four
-hyper-connection streams, which is exactly what the edited weight would
-write (the streams receive `y` only through scalar weights). The file kind is
-detected from its tensors; `--projection-layers`, `--projection-default-on`,
-the per-request `"projection"` flag and the cache identities work as for the
-residual projection (the disk-cache identity says `writer-projection-v1`).
+An edit's effect, including on safety behavior and factual reliability,
+depends on it being derived for these weights; measure it before use. A
+`projection.model_hint` naming another model warns and loads anyway.
 
 Writers per layer: the mixer output projection (`linear_attn.out_proj` or
 `self_attn.o_proj`, site `mixer`) and the MoE block (site `ffn`). The FFN
