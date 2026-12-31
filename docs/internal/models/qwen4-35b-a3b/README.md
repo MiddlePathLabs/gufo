@@ -368,4 +368,8 @@ Where the projection runs:
 Off is bitwise identical to a server without the file, decode and wide
 prefill alike (`qwen4_35b_a3b_projection_gate` gates 0a-0c, with the
 weights); `qwen4_35b_a3b_writer_projection_ops_test` checks both kernels
-against a double reference.
+against a double reference. The gate's gate 3 compares wide prefill with a
+token-by-token replay over about 1,000 positions. The two routes round
+differently, so their top tokens differ at a few percent of positions with or
+without steering (UD-Q4_K_XL: 39 of 1,069 off, 35 on); the gate requires that
+steering does not raise that rate beyond noise and moves both routes alike.

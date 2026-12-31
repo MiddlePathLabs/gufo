@@ -3,8 +3,10 @@
 // and per-session isolation in multi-session batch decode. Those compare
 // full-vocabulary logit rows bitwise; a mismatch fails the run. Gate 0c
 // repeats gate 0 on a prompt long enough for the wide F16 prefill routes,
-// and gate 3 checks a steered wide prefill against a steered token-by-token
-// replay of the same prompt (different routes, so within a tolerance).
+// and gate 3 compares wide prefill with a token-by-token replay at every
+// position of several prompts. Those routes round differently and pick
+// different top tokens at some positions even unsteered, so steering must not
+// raise that rate, and must move both routes alike.
 //
 // projection_gate_test --model FIRST_SHARD.gguf
 //                       --projection-vector WRITER.gguf [--projection-layers LO-HI]
@@ -69,6 +71,122 @@ std::vector<float> DecodePattern(rocm::Executor& executor,
   (void)tokens;
   return rows;
 }
+
+// Varied text for gate 3, each long enough for the wide prefill routes.
+constexpr const char* kRoutePrompts[] = {
+    "The lighthouse keeper climbed the stairs twice a day, once to light the "
+    "lamp and once to put it out. In winter the wind pushed so hard against "
+    "the glass that he could feel the tower lean, and he would stand with one "
+    "hand on the rail and count the seconds between waves. His sister wrote "
+    "from the city every month. She asked whether he was lonely, whether the "
+    "supply boat still came on Thursdays, and whether he had finished the "
+    "book she sent. He answered the second question first, because it was the "
+    "only one with a simple answer. The boat came when the sea allowed it. In "
+    "March it had not come for nineteen days, and he had eaten potatoes and "
+    "salted fish and had read the book three times. He did not tell her that "
+    "he had started talking to the gulls, or that one of them seemed to "
+    "listen. When the inspector arrived in spring, he found the brass "
+    "polished, the log complete and the keeper unwilling to leave.",
+    "def merge_intervals(intervals):\n"
+    "    \"\"\"Merge overlapping [start, end] pairs.\"\"\"\n"
+    "    if not intervals:\n"
+    "        return []\n"
+    "    ordered = sorted(intervals, key=lambda pair: pair[0])\n"
+    "    merged = [list(ordered[0])]\n"
+    "    for start, end in ordered[1:]:\n"
+    "        last = merged[-1]\n"
+    "        if start <= last[1]:\n"
+    "            last[1] = max(last[1], end)\n"
+    "        else:\n"
+    "            merged.append([start, end])\n"
+    "    return merged\n\n\n"
+    "class RingBuffer:\n"
+    "    def __init__(self, capacity):\n"
+    "        self.items = [None] * capacity\n"
+    "        self.head = 0\n"
+    "        self.size = 0\n\n"
+    "    def push(self, value):\n"
+    "        tail = (self.head + self.size) % len(self.items)\n"
+    "        self.items[tail] = value\n"
+    "        if self.size < len(self.items):\n"
+    "            self.size += 1\n"
+    "        else:\n"
+    "            self.head = (self.head + 1) % len(self.items)\n",
+    "Question: Why does bread dough rise, and what happens if it is left too "
+    "long?\n\nAnswer: Yeast feeds on the sugars in flour and releases carbon "
+    "dioxide. Kneading links the proteins glutenin and gliadin into gluten, a "
+    "stretchy network that traps the gas, so the dough expands. Warmth speeds "
+    "this up; a cold kitchen or a refrigerator slows it down. If the dough "
+    "rests too long, the yeast runs out of food, acids weaken the gluten and "
+    "the bubbles collapse, which gives a dense, sour loaf.\n\n"
+    "Steps:\n1. Mix 500 g of flour, 350 g of water, 10 g of salt and 5 g of "
+    "dry yeast.\n2. Knead for ten minutes, until the dough is smooth.\n"
+    "3. Cover it and let it double in size, about 90 minutes at 24 degrees.\n"
+    "4. Shape the loaf, rest it for 45 minutes and score the top.\n"
+    "5. Bake at 230 degrees for 35 minutes and cool it on a rack.\n\n"
+    "Question: Can I use less yeast and wait longer?\n\nAnswer: Yes. A "
+    "quarter of the yeast and a night in the refrigerator gives more flavor.",
+};
+
+// Gate 3's totals over every position it compares.
+struct RouteTotals {
+  std::size_t positions = 0;
+  std::size_t flips_off = 0;  ///< top token differs between routes, unsteered
+  std::size_t flips_on = 0;   ///< the same with steering on
+  double gap_off = 0.0;       ///< squared route gap, unsteered
+  double gap_on = 0.0;
+  double wide_sq = 0.0;  ///< squared on - off delta of each route
+  double replay_sq = 0.0;
+  double dot = 0.0;
+
+  void Add(const float* wide_off, const float* wide_on, const float* replay_off,
+           const float* replay_on, std::uint32_t vocab) {
+    const auto top = [vocab](const float* row) {
+      return std::max_element(row, row + vocab) - row;
+    };
+    ++positions;
+    flips_off += top(wide_off) != top(replay_off);
+    flips_on += top(wide_on) != top(replay_on);
+    for (std::uint32_t i = 0; i < vocab; ++i) {
+      const double off = static_cast<double>(wide_off[i]) - replay_off[i];
+      const double on = static_cast<double>(wide_on[i]) - replay_on[i];
+      const double a = static_cast<double>(wide_on[i]) - wide_off[i];
+      const double b = static_cast<double>(replay_on[i]) - replay_off[i];
+      gap_off += off * off;
+      gap_on += on * on;
+      wide_sq += a * a;
+      replay_sq += b * b;
+      dot += a * b;
+    }
+  }
+  [[nodiscard]] double GapRatio() const { return std::sqrt(gap_on / gap_off); }
+  [[nodiscard]] double SizeRatio() const {
+    return replay_sq > 0.0 ? std::sqrt(wide_sq / replay_sq) : INFINITY;
+  }
+  [[nodiscard]] double Cosine() const {
+    const double norm = std::sqrt(wide_sq * replay_sq);
+    return norm > 0.0 ? dot / norm : 0.0;
+  }
+  /// Steering may add flips only within three standard deviations of the
+  /// counts, and must move both routes by a similar size and direction. The
+  /// size and direction are what catch a route that drops the steering: its
+  /// extra flips alone can stay within the margin.
+  [[nodiscard]] bool FlipsAgree() const {
+    const auto on = static_cast<double>(flips_on);
+    const auto off = static_cast<double>(flips_off);
+    return on - off <= 3.0 * std::sqrt(on + off + 1.0);
+  }
+  [[nodiscard]] bool Agree() const {
+    return positions != 0 && FlipsAgree() && GapRatio() <= 1.5 &&
+           Cosine() >= 0.4 && SizeRatio() >= 0.5 && SizeRatio() <= 2.0;
+  }
+  void Print(const char* name) const {
+    std::printf("gate 3 %s: %zu positions, top-token flips off %zu on %zu; "
+                "gap on/off %.3f; steering size wide/replay %.3f cosine %.3f\n",
+                name, positions, flips_off, flips_on, GapRatio(), SizeRatio(),
+                Cosine());
+  }
+};
 
 }  // namespace
 
@@ -164,7 +282,7 @@ int main(int argc, char** argv) {
     // at least 96 rows).
     options.max_batch = 512;
     options.max_context = context;
-    options.max_logit_rows = 8;
+    options.max_logit_rows = 512;  // gate 3 reads every position
     options.projection = vector;
     return rocm::Executor::Create(*device, ngram.get(), options, &error);
   };
@@ -279,20 +397,23 @@ int main(int argc, char** argv) {
             std::to_string(long_tokens.size()) +
             " tokens) matches an unloaded executor");
   {
-    // Gate 3: the prompt fed one token at a time (decode routes) against its
-    // wide prefill (F16 routes). Those routes differ even unsteered, so the
-    // steered gap must stay within 1.5x the unsteered one (RMS over the
-    // vocabulary row), and the steering must move both routes alike: similar
-    // size and direction of the on - off deltas.
-    const auto replay = [&](bool enabled, std::vector<float>& row) {
+    // Gate 3: every position of each prompt, wide prefill (F16 routes)
+    // against the prompt fed one token at a time (decode routes).
+    const auto run = [&](const std::vector<std::int32_t>& prompt, bool enabled,
+                         bool wide, std::vector<float>& rows) {
       auto s = executor->CreateSession(gufo::core::SessionMode::kAutoregressive,
                                        context, &error);
+      if (!s) {
+        return false;
+      }
       s->SetProjectionEnabled(enabled);
-      row.assign(c.vocab_size, 0.0F);
-      for (std::size_t i = 0; i < long_tokens.size(); ++i) {
+      rows.assign(prompt.size() * c.vocab_size, 0.0F);
+      const std::size_t step = wide ? prompt.size() : 1;
+      for (std::size_t i = 0; i < prompt.size(); i += step) {
         if (!executor->Forward(
-                *s, std::span<const std::int32_t>(&long_tokens[i], 1), 1,
-                row.data(),
+                *s, std::span<const std::int32_t>(&prompt[i], step),
+                static_cast<std::uint32_t>(step),
+                rows.data() + i * c.vocab_size,
                 i == 0 ? rocm::Executor::ForwardMode::kPrefill
                        : rocm::Executor::ForwardMode::kDecode,
                 &error)) {
@@ -301,55 +422,47 @@ int main(int argc, char** argv) {
       }
       return true;
     };
-    std::vector<float> replay_off;
-    std::vector<float> replay_on;
-    if (!replay(false, replay_off) || !replay(true, replay_on)) {
-      std::fprintf(stderr, "replay failed: %s\n", error.c_str());
-      return 1;
-    }
-    const auto rms = [](const std::vector<float>& a,
-                        const std::vector<float>& b) {
-      double sum = 0.0;
-      for (std::size_t i = 0; i < a.size(); ++i) {
-        const double d = static_cast<double>(a[i]) - b[i];
-        sum += d * d;
+    std::vector<std::vector<std::int32_t>> prompts = {long_tokens};
+    for (const char* text : kRoutePrompts) {
+      auto& prompt = prompts.emplace_back();
+      for (auto id : tokenizer->Encode(text)) {
+        prompt.push_back(static_cast<std::int32_t>(id));
       }
-      return std::sqrt(sum / static_cast<double>(a.size()));
-    };
-    const auto argmax = [](const std::vector<float>& a) {
-      return std::max_element(a.begin(), a.end()) - a.begin();
-    };
-    // The steering's effect on each route: a wide route that dropped or
-    // misapplied it would leave the two deltas uncorrelated.
-    double dot = 0.0;
-    double wide_sq = 0.0;
-    double replay_sq = 0.0;
-    for (std::size_t i = 0; i < long_on.size(); ++i) {
-      const double a = static_cast<double>(long_on[i]) - long_off[i];
-      const double b = static_cast<double>(replay_on[i]) - replay_off[i];
-      dot += a * b;
-      wide_sq += a * a;
-      replay_sq += b * b;
+      // Shorter prompts would not take the wide routes.
+      if (prompt.size() < 96 || prompt.size() > 512) {
+        std::fprintf(stderr, "gate 3 prompt has %zu tokens\n", prompt.size());
+        return 1;
+      }
     }
-    const double cosine = dot / std::sqrt(wide_sq * replay_sq);
-    const double route_off = rms(long_off, replay_off);
-    const double route_on = rms(long_on, replay_on);
-    std::printf("gate 3: RMS |wide - replay| off %.4g on %.4g; RMS |on - off| "
-                "wide %.4g replay %.4g; cosine of the steering deltas %.4f; "
-                "top token wide on %td replay on %td\n",
-                route_off, route_on, rms(long_on, long_off),
-                rms(replay_on, replay_off), cosine, argmax(long_on),
-                argmax(replay_on));
-    // Loose bounds: unsteered, the routes already differ by about half the
-    // steering's effect on this prompt (0.38 vs 0.8 RMS with the
-    // OpenUncensored writer file). A route that drops the steering leaves
-    // its delta near zero and the cosine near zero.
-    const double delta_ratio =
-        rms(long_on, long_off) / rms(replay_on, replay_off);
-    Check(argmax(long_on) == argmax(replay_on) &&
-              route_on <= 1.5 * route_off + 1e-3 && cosine >= 0.4 &&
-              delta_ratio >= 0.5 && delta_ratio <= 2.0,
+    RouteTotals steered;
+    // The control replays without steering: a route that drops it must fail.
+    RouteTotals dropped;
+    for (const auto& prompt : prompts) {
+      std::vector<float> wide_off;
+      std::vector<float> wide_on;
+      std::vector<float> replay_off;
+      std::vector<float> replay_on;
+      if (!run(prompt, false, true, wide_off) ||
+          !run(prompt, true, true, wide_on) ||
+          !run(prompt, false, false, replay_off) ||
+          !run(prompt, true, false, replay_on)) {
+        std::fprintf(stderr, "gate 3 pass failed: %s\n", error.c_str());
+        return 1;
+      }
+      for (std::size_t i = 0; i < prompt.size(); ++i) {
+        const std::size_t at = i * c.vocab_size;
+        steered.Add(&wide_off[at], &wide_on[at], &replay_off[at],
+                    &replay_on[at], c.vocab_size);
+        dropped.Add(&wide_off[at], &wide_on[at], &replay_off[at],
+                    &replay_off[at], c.vocab_size);
+      }
+    }
+    steered.Print("steered");
+    dropped.Print("control");
+    Check(steered.Agree(),
           "gate 3: steered wide prefill agrees with a steered replay");
+    Check(!dropped.Agree(),
+          "gate 3: a replay that drops the steering is rejected");
   }
 
   // Gate 1: an alternating toggle pattern replays bitwise-identically on a
